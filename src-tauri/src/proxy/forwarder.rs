@@ -1399,6 +1399,16 @@ impl RequestForwarder {
                             );
                             log::warn!("[{app_type_str}] [{log_code}] {log_message}");
 
+                            let pet_reason = match &e {
+                                ProxyError::UpstreamError { status: 429, .. } => "rate_limit",
+                                _ => "upstream_error",
+                            };
+                            crate::desktop_pet::activity::report_failover(
+                                app_type_str,
+                                Some(&provider.name),
+                                pet_reason,
+                            );
+
                             last_error = Some(e);
                             last_provider = Some(provider.clone());
                             // 继续尝试下一个供应商

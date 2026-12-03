@@ -16,6 +16,7 @@ import {
   Loader2,
   Route,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
@@ -42,6 +43,7 @@ import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
 import { IpDiagnostics } from "@/components/settings/IpDiagnostics";
 import { LogConfigPanel } from "@/components/settings/LogConfigPanel";
 import { GeneralSection } from "@/components/settings/sections/GeneralSection";
+import { DesktopPetSection } from "@/components/settings/sections/DesktopPetSection";
 import { AppConfigSection } from "@/components/settings/sections/AppConfigSection";
 import {
   SettingsBlock,
@@ -59,6 +61,7 @@ const SECTION_ICON: Record<
   ComponentType<{ className?: string; strokeWidth?: number | string }>
 > = {
   general: SlidersHorizontal,
+  desktopPet: Sparkles,
   appConfig: Folder,
   routing: Route,
   network: Globe,
@@ -378,6 +381,13 @@ export function SettingsPage({
             settings={settings}
             onAutoSave={handleAutoSave}
             onOpenApps={onOpenApps}
+          />
+        );
+      case "desktopPet":
+        return (
+          <DesktopPetSection
+            settings={settings}
+            onAutoSave={handleAutoSave}
           />
         );
       case "appConfig":

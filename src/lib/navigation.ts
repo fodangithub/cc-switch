@@ -29,6 +29,7 @@ export type View = AppPage | GlobalPage | "settings";
 
 export type SettingsSection =
   | "general"
+  | "desktopPet"
   | "appConfig"
   | "routing"
   | "network"
@@ -37,6 +38,7 @@ export type SettingsSection =
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   "general",
+  "desktopPet",
   "appConfig",
   "routing",
   "network",

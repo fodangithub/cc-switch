@@ -759,6 +759,104 @@ pub struct AppSettings {
     // ===== 本机自动迁移状态 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_migrations: Option<LocalMigrations>,
+
+    // ===== 桌面宠物设置 =====
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_pet: Option<DesktopPetSettings>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPetPosition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor_name: Option<String>,
+    pub x_ratio: f64,
+    pub y_ratio: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPetSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_pet_size")]
+    pub size: String,
+    #[serde(default = "default_pet_motion")]
+    pub motion_level: String,
+    #[serde(default = "default_pet_skin")]
+    pub skin: String,
+    #[serde(default = "default_pet_true")]
+    pub show_tool_bubbles: bool,
+    #[serde(default = "default_pet_true")]
+    pub show_milestones: bool,
+    #[serde(default = "default_pet_true")]
+    pub react_to_tools: bool,
+    #[serde(default = "default_pet_true")]
+    pub enable_session_tailer: bool,
+    #[serde(default = "default_pet_poll_ms")]
+    pub session_tailer_poll_ms: u64,
+    #[serde(default = "default_pet_watchers")]
+    pub session_watchers: Vec<String>,
+    #[serde(default)]
+    pub custom_watch_dirs: Vec<String>,
+    #[serde(default)]
+    pub quiet_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_token_budget: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<DesktopPetPosition>,
+}
+
+fn default_pet_size() -> String {
+    "normal".to_string()
+}
+
+fn default_pet_motion() -> String {
+    "normal".to_string()
+}
+
+fn default_pet_skin() -> String {
+    "miss-whale".to_string()
+}
+
+fn default_pet_true() -> bool {
+    true
+}
+
+fn default_pet_poll_ms() -> u64 {
+    1000
+}
+
+pub fn default_pet_watchers() -> Vec<String> {
+    vec![
+        "claude".to_string(),
+        "codex".to_string(),
+        "gemini".to_string(),
+        "workbuddy".to_string(),
+        "agy".to_string(),
+        "codebuddy".to_string(),
+    ]
+}
+
+impl Default for DesktopPetSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            size: default_pet_size(),
+            motion_level: default_pet_motion(),
+            skin: default_pet_skin(),
+            show_tool_bubbles: true,
+            show_milestones: true,
+            react_to_tools: true,
+            enable_session_tailer: true,
+            session_tailer_poll_ms: default_pet_poll_ms(),
+            session_watchers: default_pet_watchers(),
+            custom_watch_dirs: Vec::new(),
+            quiet_mode: false,
+            daily_token_budget: None,
+            position: None,
+        }
+    }
 }
 
 fn default_show_in_tray() -> bool {
@@ -855,6 +953,7 @@ impl Default for AppSettings {
             backup_max_total_mb: None,
             preferred_terminal: None,
             local_migrations: None,
+            desktop_pet: None,
         }
     }
 }
@@ -1161,6 +1260,16 @@ pub(crate) fn resolve_override_path(raw: &str) -> PathBuf {
 
 pub fn get_settings() -> AppSettings {
     read_settings().clone()
+}
+
+pub fn get_desktop_pet_settings() -> DesktopPetSettings {
+    get_settings().desktop_pet.unwrap_or_default()
+}
+
+pub fn set_desktop_pet_settings(pet: DesktopPetSettings) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        settings.desktop_pet = Some(pet);
+    })
 }
 
 pub fn get_settings_for_frontend() -> AppSettings {

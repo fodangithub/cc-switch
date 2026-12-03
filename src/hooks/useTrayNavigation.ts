@@ -9,6 +9,7 @@ import { APP_IDS } from "@/config/appSpecs";
 export interface TrayNavigation {
   app?: AppId;
   section?: SettingsSection;
+  page?: "usage";
   /** `needsRoute`：弹「需要路由」对话框；`add`：开始添加供应商 */
   intent?: "needsRoute" | "add";
   providerId?: string;
@@ -25,6 +26,7 @@ export function parseTrayNavigation(
   raw: RawTrayNavigation | null | undefined,
 ): TrayNavigation | null {
   if (!raw) return null;
+  if (raw.section === "usage") return { page: "usage" };
   const section = SETTINGS_SECTIONS.find((s) => s === raw.section);
   if (section) return { section };
   const app = APP_IDS.find((id) => id === raw.app);

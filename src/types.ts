@@ -1,3 +1,5 @@
+import type { DesktopPetSettings } from "@/desktop-pet/types";
+
 export type ProviderCategory =
   | "official" // 官方
   | "cn_official" // 开源官方（原"国产官方"）
@@ -581,6 +583,9 @@ export interface Settings {
       migratedStateRows?: number;
     };
   };
+
+  // ===== 桌面宠物设置 =====
+  desktopPet?: DesktopPetSettings;
 }
 
 /** 原文 UTF-16 坐标，左闭右开；不得切开代理对。 */

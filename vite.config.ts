@@ -21,6 +21,7 @@ export default defineConfig(({ command }) => ({
       input: {
         main: path.resolve(__dirname, "src/index.html"),
         "tray-panel": path.resolve(__dirname, "src/tray-panel.html"),
+        "desktop-pet": path.resolve(__dirname, "src/desktop-pet.html"),
       },
     },
   },

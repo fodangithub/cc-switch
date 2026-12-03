@@ -74,6 +74,7 @@ pub struct TrayTexts {
     pub show_main: &'static str,
     pub open_website: &'static str,
     pub lightweight_mode: &'static str,
+    pub desktop_pet: &'static str,
     pub quit: &'static str,
     /// 有应用在用路由服务时的「退出」：写明后果（客户端指回直连、路由服务停止，下次打开自动接回）。
     pub quit_stops_routing: &'static str,
@@ -211,6 +212,7 @@ impl TrayTexts {
                 show_main: "Open CC Switch",
                 open_website: "Open official website",
                 lightweight_mode: "Lightweight mode",
+                desktop_pet: "Desktop pet",
                 quit: "Quit CC Switch",
                 quit_stops_routing: "Quit CC Switch (stops the routing service)",
                 install_update: "Restart to update to v{version}",
@@ -281,6 +283,7 @@ impl TrayTexts {
                 show_main: "CC Switch 열기",
                 open_website: "공식 웹사이트 열기",
                 lightweight_mode: "경량 모드",
+                desktop_pet: "데스크톱 펫",
                 quit: "CC Switch 종료",
                 quit_stops_routing: "CC Switch 종료 (라우팅 서비스 중지)",
                 install_update: "재시작하여 v{version}(으)로 업데이트",
@@ -349,6 +352,7 @@ impl TrayTexts {
                 show_main: "CC Switch öffnen",
                 open_website: "Offizielle Website öffnen",
                 lightweight_mode: "Lightweight-Modus",
+                desktop_pet: "Desktop-Begleiter",
                 quit: "CC Switch beenden",
                 quit_stops_routing: "CC Switch beenden (Routing-Dienst wird gestoppt)",
                 install_update: "Neu starten und auf v{version} aktualisieren",
@@ -419,6 +423,7 @@ impl TrayTexts {
                 show_main: "Открыть CC Switch",
                 open_website: "Открыть официальный сайт",
                 lightweight_mode: "Облегчённый режим",
+                desktop_pet: "Питомец на рабочем столе",
                 quit: "Выйти из CC Switch",
                 quit_stops_routing: "Выйти из CC Switch (служба маршрутизации остановится)",
                 install_update: "Перезапустить и обновить до v{version}",
@@ -487,6 +492,7 @@ impl TrayTexts {
                 show_main: "CC Switch'i aç",
                 open_website: "Resmî web sitesini aç",
                 lightweight_mode: "Hafif mod",
+                desktop_pet: "Masaüstü evcil hayvanı",
                 quit: "CC Switch'ten çık",
                 quit_stops_routing: "CC Switch'ten çık (yönlendirme hizmeti durur)",
                 install_update: "Yeniden başlat ve v{version} sürümüne güncelle",
@@ -555,6 +561,7 @@ impl TrayTexts {
                 show_main: "CC Switch を開く",
                 open_website: "公式サイトを開く",
                 lightweight_mode: "軽量モード",
+                desktop_pet: "デスクトップペット",
                 quit: "CC Switch を終了",
                 quit_stops_routing: "CC Switch を終了（ルーティングサービスが停止します）",
                 install_update: "再起動して v{version} に更新",
@@ -625,6 +632,7 @@ impl TrayTexts {
                 show_main: "開啟 CC Switch",
                 open_website: "開啟官方網站",
                 lightweight_mode: "輕量模式",
+                desktop_pet: "桌面寵物",
                 quit: "退出 CC Switch",
                 quit_stops_routing: "退出 CC Switch（路由服務會停止）",
                 install_update: "重新啟動並更新到 v{version}",
@@ -693,6 +701,7 @@ impl TrayTexts {
                 show_main: "打开 CC Switch",
                 open_website: "打开官方网站",
                 lightweight_mode: "轻量模式",
+                desktop_pet: "桌面宠物",
                 quit: "退出 CC Switch",
                 quit_stops_routing: "退出 CC Switch（路由服务会停止）",
                 install_update: "重启并更新到 v{version}",
@@ -2711,6 +2720,12 @@ fn build_menu_model(
     }
 
     menu.push(TrayEntry::check(
+        "desktop_pet_toggle",
+        texts.desktop_pet,
+        true,
+        crate::settings::get_desktop_pet_settings().enabled,
+    ));
+    menu.push(TrayEntry::check(
         "lightweight_mode",
         texts.lightweight_mode,
         true,
@@ -2834,6 +2849,7 @@ pub struct PanelModel {
     pub feedback: Option<String>,
     pub apps: Vec<PanelApp>,
     pub lightweight: bool,
+    pub desktop_pet: bool,
     /// 有应用在用路由服务时「退出」的后果，写在退出按钮的提示里。
     pub quit_hint: Option<String>,
 }
@@ -3144,6 +3160,7 @@ pub(crate) fn collect_panel_model(app_state: &AppState) -> Result<PanelModel, Ap
             .map(|feedback| feedback_text(&texts, feedback)),
         apps,
         lightweight: crate::lightweight::is_lightweight_mode(),
+        desktop_pet: crate::settings::get_desktop_pet_settings().enabled,
         quit_hint: status
             .routing_in_use
             .then(|| texts.quit_stops_routing.to_string()),
@@ -3620,6 +3637,10 @@ fn parse_nav_id(id: &str) -> Option<TrayNavigation> {
     };
     Some(match kind {
         "main" => TrayNavigation::default(),
+        "usage" => TrayNavigation {
+            section: Some("usage".to_string()),
+            ..Default::default()
+        },
         "settings" => TrayNavigation {
             section: Some(target?.to_string()),
             ..Default::default()
@@ -4021,6 +4042,9 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
             if let Err(e) = crate::host_open::open_url(app, "https://ccswitch.io") {
                 log::error!("打开官方网站失败: {e}");
             }
+        }
+        "desktop_pet_toggle" => {
+            crate::desktop_pet::toggle_from_tray(app);
         }
         "lightweight_mode" => {
             if crate::lightweight::is_lightweight_mode() {

@@ -19,6 +19,7 @@ import {
   Download,
   ExternalLink,
   Feather,
+  Sparkles,
   Loader2,
   Plus,
   Power,
@@ -1451,37 +1452,72 @@ export function TrayPanel() {
         >
           {/* 开关要显示当前是否开着，数据到了再出 */}
           {state && (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={state.lightweight}
-              onClick={() => action("lightweight_mode")}
-              className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]",
-                FOCUS_RING,
-                ROW_HOVER,
+            <>
+              {texts.desktopPet && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(state.desktopPet)}
+                  onClick={() => action("desktop_pet_toggle")}
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]",
+                    FOCUS_RING,
+                    ROW_HOVER,
+                  )}
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <span className="flex-1">{texts.desktopPet}</span>
+                  <span
+                    className={cn(
+                      "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
+                      state.desktopPet
+                        ? "bg-blue-500"
+                        : "bg-black/15 dark:bg-white/20",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-[left]",
+                        state.desktopPet ? "left-[16px]" : "left-[2px]",
+                      )}
+                    />
+                  </span>
+                </button>
               )}
-            >
-              <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
-                <Feather className="h-4 w-4" />
-              </span>
-              <span className="flex-1">{texts.lightweightMode}</span>
-              <span
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.lightweight}
+                onClick={() => action("lightweight_mode")}
                 className={cn(
-                  "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
-                  state.lightweight
-                    ? "bg-blue-500"
-                    : "bg-black/15 dark:bg-white/20",
+                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]",
+                  FOCUS_RING,
+                  ROW_HOVER,
                 )}
               >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center text-muted-foreground">
+                  <Feather className="h-4 w-4" />
+                </span>
+                <span className="flex-1">{texts.lightweightMode}</span>
                 <span
                   className={cn(
-                    "absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-[left]",
-                    state.lightweight ? "left-[16px]" : "left-[2px]",
+                    "relative h-[18px] w-8 shrink-0 rounded-full transition-colors",
+                    state.lightweight
+                      ? "bg-blue-500"
+                      : "bg-black/15 dark:bg-white/20",
                   )}
-                />
-              </span>
-            </button>
+                >
+                  <span
+                    className={cn(
+                      "absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-[left]",
+                      state.lightweight ? "left-[16px]" : "left-[2px]",
+                    )}
+                  />
+                </span>
+              </button>
+            </>
           )}
           <div className="flex">
             <FooterButton
