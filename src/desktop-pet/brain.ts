@@ -1,5 +1,7 @@
 import { classifyTool, formatToolPillLabel, getActionIcon } from "./toolMap";
 import manifestJson from "@/assets/desktop-pet/miss-whale/manifest.json";
+import { ReactionDirector } from "./rhythm";
+import { petTelemetry } from "./telemetry";
 import type {
   ActiveSessionSummary,
   DesktopPetSettings,
@@ -9,6 +11,8 @@ import type {
   PetClipId,
   PetFailoverEvent,
   PetMotionLevel,
+  PetPill,
+  PetReactionLayer,
   PetSpriteManifest,
   PetTokenSnapshot,
 } from "./types";
@@ -40,11 +44,6 @@ function finishFramesForAction(action: PetAction): number[] | null {
   return null;
 }
 
-function pokedFrameIndex(): number {
-  const n = ACTIVE_MANIFEST.clips.held_drag?.loopFrames?.length ?? 4;
-  return n >= 8 ? 4 : 2;
-}
-
 export interface MilestoneStage {
   stage: number;
   threshold: number;
@@ -55,13 +54,55 @@ export interface MilestoneStage {
 
 export const MILESTONE_STAGES: readonly MilestoneStage[] = [
   { stage: 0, threshold: 0, label: "0", accessory: "none", major: false },
-  { stage: 1, threshold: 100_000, label: "100K", accessory: "star", major: true },
-  { stage: 2, threshold: 500_000, label: "500K", accessory: "star", major: false },
-  { stage: 3, threshold: 2_000_000, label: "2M", accessory: "flower", major: true },
-  { stage: 4, threshold: 10_000_000, label: "10M", accessory: "flower", major: false },
-  { stage: 5, threshold: 50_000_000, label: "50M", accessory: "bow", major: true },
-  { stage: 6, threshold: 200_000_000, label: "200M", accessory: "bow", major: false },
-  { stage: 7, threshold: 1_000_000_000, label: "1B", accessory: "crown", major: true },
+  {
+    stage: 1,
+    threshold: 100_000,
+    label: "100K",
+    accessory: "star",
+    major: true,
+  },
+  {
+    stage: 2,
+    threshold: 500_000,
+    label: "500K",
+    accessory: "star",
+    major: false,
+  },
+  {
+    stage: 3,
+    threshold: 2_000_000,
+    label: "2M",
+    accessory: "flower",
+    major: true,
+  },
+  {
+    stage: 4,
+    threshold: 10_000_000,
+    label: "10M",
+    accessory: "flower",
+    major: false,
+  },
+  {
+    stage: 5,
+    threshold: 50_000_000,
+    label: "50M",
+    accessory: "bow",
+    major: true,
+  },
+  {
+    stage: 6,
+    threshold: 200_000_000,
+    label: "200M",
+    accessory: "bow",
+    major: false,
+  },
+  {
+    stage: 7,
+    threshold: 1_000_000_000,
+    label: "1B",
+    accessory: "crown",
+    major: true,
+  },
 ];
 
 export function resolveMilestoneStage(totalTokens: number): MilestoneStage {
@@ -83,7 +124,10 @@ export function getNextMilestone(
   const next = MILESTONE_STAGES[current.stage + 1];
   if (!next) return null;
   const span = Math.max(1, next.threshold - current.threshold);
-  const progress = Math.min(1, Math.max(0, (totalTokens - current.threshold) / span));
+  const progress = Math.min(
+    1,
+    Math.max(0, (totalTokens - current.threshold) / span),
+  );
   return {
     remaining: Math.max(0, next.threshold - totalTokens),
     label: next.label,
@@ -102,11 +146,12 @@ export interface PetVisualFrame {
   /** Companion orb app types (up to 3) when > 1 session is active concurrently. */
   companionApps: string[];
   /** Auto-fading pill (tool name, milestone toast, failover/budget alert). */
-  pill: {
-    kind: "tool" | "milestone" | "alert";
-    icon: string;
-    text: string;
-  } | null;
+  pill: PetPill | null;
+  /**
+   * Optional reaction layer. The base clip keeps advancing underneath, so the
+   * animation phase is never reset when an emotion finishes.
+   */
+  reaction?: PetReactionLayer | null;
 }
 
 interface SessionState {
@@ -128,13 +173,6 @@ interface QueuedToolAction {
   enqueuedAtMs: number;
 }
 
-interface ActiveInterrupt {
-  action: "patted" | "poked" | "failover_alert" | "celebrate_milestone" | "budget_hot";
-  startedAtMs: number;
-  expiresAtMs: number;
-  pill?: { kind: "milestone" | "alert"; icon: string; text: string };
-}
-
 interface FinishBeat {
   action: PetAction;
   clipId: PetClipId;
@@ -149,7 +187,6 @@ const STALE_SESSION_MS = 45_000;
 export const DIRECT_MODE_TRANSIT_MS = 6_000;
 const SLEEP_AFTER_MS = 30_000;
 const IDLE_FISH_INTERVAL_MS = 24_000;
-const IDLE_FISH_DURATION_MS = 1_100;
 const MAX_QUEUED_TOOLS = 2;
 
 const TOOL_ACTIONS = new Set<PetAction>([
@@ -294,11 +331,10 @@ export class PetBrain {
 
   private activeThinkingStartedAtMs: number | null = null;
   private finishBeat: FinishBeat | null = null;
-  private interrupt: ActiveInterrupt | null = null;
-  private isDragging = false;
+  private readonly director = new ReactionDirector();
+  private lastTelemetryKey = "";
 
   private lastActivityAtMs: number;
-  private idleFishStartedAtMs: number | null = null;
   private nextIdleFishAtMs: number;
   private forcedSleepUntilMs: number | null = null;
   private sleepTransitionStartedAtMs: number | null = null;
@@ -340,13 +376,36 @@ export class PetBrain {
   }
 
   public setDragging(dragging: boolean, nowMs = Date.now()): void {
-    this.isDragging = dragging;
     if (dragging) {
       this.forcedSleepUntilMs = null;
       this.sleepTransitionStartedAtMs = null;
       this.lastActivityAtMs = nowMs;
       this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
+      this.director.clearKind("idle_fish");
+      // Direct user input invalidates any older, lower-priority beat. It must
+      // never resurface with only its leftover milliseconds after release.
+      this.director.beginDrag(nowMs, this.settings.motionLevel);
+      petTelemetry.record("drag_threshold", {
+        atMs: nowMs,
+        motionLevel: this.settings.motionLevel,
+      });
+      return;
     }
+
+    // P0-7: releasing is an activity too. Without this, a >24s drag falls
+    // straight into idle_fish / doze / sleep on the very next tick.
+    this.lastActivityAtMs = nowMs;
+    this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
+    this.director.endDrag(nowMs, "release");
+    petTelemetry.record("pointer_up", { atMs: nowMs, reason: "release" });
+  }
+
+  /** pointercancel / window blur: end the input and go straight back to normal. */
+  public cancelDrag(nowMs = Date.now()): void {
+    this.lastActivityAtMs = nowMs;
+    this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
+    this.director.endDrag(nowMs, "cancel");
+    petTelemetry.record("pointer_up", { atMs: nowMs, reason: "cancel" });
   }
 
   public triggerPat(nowMs = Date.now()): void {
@@ -354,11 +413,8 @@ export class PetBrain {
     this.sleepTransitionStartedAtMs = null;
     this.lastActivityAtMs = nowMs;
     this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
-    this.interrupt = {
-      action: "patted",
-      startedAtMs: nowMs,
-      expiresAtMs: nowMs + 900,
-    };
+    this.director.trigger("patted", nowMs, this.settings.motionLevel);
+    petTelemetry.record("reaction", { atMs: nowMs, kind: "patted" });
   }
 
   public triggerPoke(nowMs = Date.now()): void {
@@ -366,11 +422,8 @@ export class PetBrain {
     this.sleepTransitionStartedAtMs = null;
     this.lastActivityAtMs = nowMs;
     this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
-    this.interrupt = {
-      action: "poked",
-      startedAtMs: nowMs,
-      expiresAtMs: nowMs + 800,
-    };
+    this.director.trigger("poked", nowMs, this.settings.motionLevel);
+    petTelemetry.record("reaction", { atMs: nowMs, kind: "poked" });
   }
 
   public onFailover(event: PetFailoverEvent, nowMs = Date.now()): void {
@@ -383,14 +436,14 @@ export class PetBrain {
         : event.providerName
           ? `Failover → ${event.providerName}`
           : "Failover!";
-    this.interrupt = {
-      action: "failover_alert",
-      startedAtMs: nowMs,
-      expiresAtMs: nowMs + 1400,
-      pill: this.settings.quietMode
-        ? undefined
-        : { kind: "alert", icon: "💧", text },
-    };
+    const pill: PetPill | null = this.settings.quietMode
+      ? null
+      : { kind: "alert", icon: "💧", text };
+    this.director.trigger("failover_alert", nowMs, this.settings.motionLevel, {
+      durationMs: 1400,
+      pill,
+    });
+    petTelemetry.record("reaction", { atMs: nowMs, kind: "failover_alert" });
   }
 
   public onTokenSnapshot(snapshot: PetTokenSnapshot, nowMs = Date.now()): void {
@@ -421,30 +474,29 @@ export class PetBrain {
     if (this.settings.showMilestones && newStage.stage > prevStage) {
       this.lastActivityAtMs = nowMs;
       const isCalm = this.settings.motionLevel === "calm";
-      const pill = this.settings.quietMode
-        ? undefined
+      const pill: PetPill | null = this.settings.quietMode
+        ? null
         : {
-            kind: "milestone" as const,
+            kind: "milestone",
             icon: "🎉",
             text: `${newStage.label} tokens today!`,
           };
-      if (!isCalm) {
-        const duration = newStage.major ? 2200 : 1200;
-        this.interrupt = {
-          action: "celebrate_milestone",
-          startedAtMs: nowMs,
-          expiresAtMs: nowMs + duration,
-          pill,
-        };
-      } else if (pill) {
-        // Calm mode: quiet milestone pill without jumping animation
-        this.interrupt = {
-          action: "celebrate_milestone",
-          startedAtMs: nowMs,
-          expiresAtMs: nowMs + 1400,
-          pill,
-        };
+      if (pill || !isCalm) {
+        this.director.trigger(
+          "celebrate_milestone",
+          nowMs,
+          this.settings.motionLevel,
+          {
+            durationMs: isCalm ? 1400 : newStage.major ? 2200 : 1200,
+            pill,
+            quiet: isCalm,
+          },
+        );
       }
+      petTelemetry.record("reaction", {
+        atMs: nowMs,
+        kind: "celebrate_milestone",
+      });
     }
 
     // Optional daily token budget alert (fires at most once per day)
@@ -456,14 +508,13 @@ export class PetBrain {
       this.budgetAlertDayKey !== snapshot.dayKey
     ) {
       this.budgetAlertDayKey = snapshot.dayKey;
-      this.interrupt = {
-        action: "budget_hot",
-        startedAtMs: nowMs,
-        expiresAtMs: nowMs + 2400,
+      this.director.trigger("budget_hot", nowMs, this.settings.motionLevel, {
+        durationMs: 2400,
         pill: this.settings.quietMode
-          ? undefined
+          ? null
           : { kind: "alert", icon: "💧", text: "Daily token budget reached" },
-      };
+      });
+      petTelemetry.record("reaction", { atMs: nowMs, kind: "budget_hot" });
     }
   }
 
@@ -480,7 +531,8 @@ export class PetBrain {
       this.sessions.clear();
       this.activeTool = null;
       this.toolQueue = [];
-      this.idleFishStartedAtMs = nowMs;
+      this.director.clear();
+      this.director.trigger("idle_fish", nowMs, this.settings.motionLevel);
       this.lastActivityAtMs = nowMs;
       return;
     }
@@ -488,7 +540,7 @@ export class PetBrain {
       this.sessions.clear();
       this.activeTool = null;
       this.toolQueue = [];
-      this.interrupt = null;
+      this.director.clear();
       this.forcedSleepUntilMs = nowMs + 10_000;
       this.sleepTransitionStartedAtMs = nowMs;
       this.lastActivityAtMs = nowMs - SLEEP_AFTER_MS - 1_000;
@@ -502,20 +554,27 @@ export class PetBrain {
       this.forcedSleepUntilMs = null;
       this.sleepTransitionStartedAtMs = null;
       this.lastActivityAtMs = nowMs;
-      this.interrupt = {
-        action: "celebrate_milestone",
-        startedAtMs: nowMs,
-        expiresAtMs: nowMs + 2200,
-        pill: this.settings.quietMode
-          ? undefined
-          : { kind: "milestone", icon: "🎉", text: "Milestone Unlocked!" },
-      };
+      this.director.trigger(
+        "celebrate_milestone",
+        nowMs,
+        this.settings.motionLevel,
+        {
+          durationMs: 2200,
+          pill: this.settings.quietMode
+            ? null
+            : {
+                kind: "milestone",
+                icon: "🎉",
+                text: "Milestone Unlocked!",
+              },
+        },
+      );
       return;
     }
 
     this.forcedSleepUntilMs = null;
     this.sleepTransitionStartedAtMs = null;
-    this.idleFishStartedAtMs = null;
+    this.director.clearKind("idle_fish");
     this.lastActivityAtMs = nowMs;
     this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
 
@@ -633,7 +692,10 @@ export class PetBrain {
       const action: PetAction = tps >= threshold ? "token_fast" : "token_slow";
 
       // If transitioning out of thinking -> flash eureka lightbulb!
-      if (this.sessions.get(key)?.action === "think_cloud" && !this.activeTool) {
+      if (
+        this.sessions.get(key)?.action === "think_cloud" &&
+        !this.activeTool
+      ) {
         this.finishBeat = {
           action: "think_cloud",
           clipId: "think_cloud",
@@ -695,7 +757,11 @@ export class PetBrain {
       } else {
         const owner = this.sessions.get(this.activeTool.sessionId);
         // For demo tool triggers or completed tools, transition cleanly through finish beat
-        if (!owner || !TOOL_ACTIONS.has(owner.action) || nowMs - owner.updatedAtMs > 5_000) {
+        if (
+          !owner ||
+          !TOOL_ACTIONS.has(owner.action) ||
+          nowMs - owner.updatedAtMs > 5_000
+        ) {
           const hold = finishHoldMsForAction(this.activeTool.action);
           const fFrames = finishFramesForAction(this.activeTool.action);
           if (hold && fFrames) {
@@ -716,16 +782,9 @@ export class PetBrain {
       }
     }
 
-    // Expire finish beat & interrupts
+    // Expire finish beat. Reactions own their lifecycle inside the director.
     if (this.finishBeat && nowMs >= this.finishBeat.expiresAtMs) {
       this.finishBeat = null;
-    }
-    if (this.interrupt && nowMs >= this.interrupt.expiresAtMs) {
-      this.interrupt = null;
-    }
-    if (this.idleFishStartedAtMs !== null && nowMs - this.idleFishStartedAtMs >= IDLE_FISH_DURATION_MS) {
-      this.idleFishStartedAtMs = null;
-      this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
     }
     if (this.forcedSleepUntilMs !== null && nowMs >= this.forcedSleepUntilMs) {
       this.forcedSleepUntilMs = null;
@@ -733,93 +792,94 @@ export class PetBrain {
       this.lastActivityAtMs = nowMs;
     }
 
+    // Periodic three-act idle_fish (frames 1-3 / 4-6 / 7-8). It is the
+    // lowest-priority reaction and is dropped without its exit as soon as
+    // real work or a gesture takes over the base layer.
+    if (
+      this.settings.motionLevel !== "calm" &&
+      this.forcedSleepUntilMs === null &&
+      nowMs - this.lastActivityAtMs < SLEEP_AFTER_MS &&
+      nowMs >= this.nextIdleFishAtMs
+    ) {
+      this.nextIdleFishAtMs = nowMs + IDLE_FISH_INTERVAL_MS;
+      this.director.trigger("idle_fish", nowMs, this.settings.motionLevel);
+    }
+
     const accessory: MilestoneAccessory = this.settings.showMilestones
-      ? MILESTONE_STAGES[this.currentStage]?.accessory ?? "none"
+      ? (MILESTONE_STAGES[this.currentStage]?.accessory ?? "none")
       : "none";
 
     // Collect concurrent active sessions for floating companion orbs (> 1 active session)
     const companionApps = this.computeCompanionApps();
     const mult = fpsMultiplierForMotion(this.settings.motionLevel);
 
-    // 2. Highest priority: Dragging
-    if (this.isDragging) {
-      return this.buildFrame("held_drag", loopFramesForAction("held_drag"), baseFpsForAction("held_drag") * mult, nowMs, accessory, companionApps, null);
-    }
+    // 2. Base layer keeps its clip phase advancing even while an emotion is on
+    //    top. Returning from a reaction therefore never resets the work pose.
+    const base = this.computeBaseFrame(nowMs, accessory, companionApps, mult);
 
-    // 3. High-priority interrupts (poked, patted, failover, milestone celebrate, budget_hot)
-    if (this.interrupt) {
-      const act = this.interrupt.action;
-      if (act === "poked") {
-        this.wasInTransit = false;
-        return {
-          action: "poked",
-          clipId: "held_drag",
-          frameIndex: pokedFrameIndex(), // `> <` flustered blush frame!
-          fps: 4,
+    // 3. Reaction layer: three-act stories (enter / hold / exit) with one
+    //    explicit priority source. idle_fish is dropped instantly when the
+    //    base layer is no longer plain idle — it never plays its 7-8 exit.
+    let reaction = this.director.resolve(nowMs);
+    if (reaction?.kind === "idle_fish" && base.action !== "idle_calm") {
+      this.director.clearKind("idle_fish");
+      reaction = null;
+    }
+    const frame: PetVisualFrame = reaction
+      ? {
+          action: reaction.action,
+          clipId: reaction.clipId,
+          frameIndex: reaction.frameIndex,
+          fps: reaction.fps,
           facing: "left",
           accessory,
           companionApps,
-          pill: null,
-        };
-      }
-      if (act === "budget_hot") {
-        return this.buildFrame(
-          "budget_hot",
-          loopFramesForAction("budget_hot"),
-          baseFpsForAction("budget_hot") * mult,
-          nowMs,
-          accessory,
-          companionApps,
-          this.interrupt.pill ?? null,
-          this.interrupt.startedAtMs,
-        );
-      }
-      if (act === "celebrate_milestone" && this.settings.motionLevel === "calm") {
-        // Calm mode shows quiet milestone pill while staying calm
-        return this.buildFrame(
-          "idle_calm",
-          loopFramesForAction("idle_calm"),
-          baseFpsForAction("idle_calm") * mult,
-          nowMs,
-          accessory,
-          companionApps,
-          this.interrupt.pill ?? null,
-        );
-      }
-      const frames = loopFramesForAction(act);
-      const fps = baseFpsForAction(act) * mult;
-      const elapsed = Math.max(0, nowMs - this.interrupt.startedAtMs);
-      const rawIdx = Math.floor((elapsed / 1000) * fps);
-      const frameIndex =
-        act === "celebrate_milestone"
-          ? frames[rawIdx % frames.length]
-          : frames[Math.min(rawIdx, frames.length - 1)];
-      this.wasInTransit = false;
-      return {
-        action: act,
-        clipId: clipForAction(act),
-        frameIndex,
-        fps,
-        facing: "left",
-        accessory,
-        companionApps,
-        pill: this.interrupt.pill ?? null,
-      };
-    }
+          pill: reaction.pill,
+          reaction: {
+            kind: reaction.kind,
+            phase: reaction.phase,
+            priority: reaction.priority,
+            intensity: reaction.intensity,
+            emotion: reaction.emotion,
+            bobPx: reaction.bobPx,
+            settlePx: reaction.settlePx,
+            sparkle: reaction.sparkle,
+          },
+        }
+      : { ...base, reaction: null };
 
+    this.recordTelemetry(frame, base, nowMs);
+    return frame;
+  }
+
+  /** Work / transit / idle layer, independent of the reaction overlay. */
+  private computeBaseFrame(
+    nowMs: number,
+    accessory: MilestoneAccessory,
+    companionApps: string[],
+    mult: number,
+  ): PetVisualFrame {
     // 4. Finish beat (crisp completion/eureka frames!)
     if (this.finishBeat) {
       this.wasInTransit = false;
       const pill =
-        this.finishBeat.toolName && this.settings.showToolBubbles && !this.settings.quietMode
+        this.finishBeat.toolName &&
+        this.settings.showToolBubbles &&
+        !this.settings.quietMode
           ? {
               kind: "tool" as const,
               icon: getActionIcon(this.finishBeat.action),
               text: formatToolPillLabel(this.finishBeat.toolName),
             }
           : null;
-      const beatDuration = Math.max(1, this.finishBeat.expiresAtMs - this.finishBeat.startedAtMs);
-      const beatProgress = Math.min(0.999, Math.max(0, (nowMs - this.finishBeat.startedAtMs) / beatDuration));
+      const beatDuration = Math.max(
+        1,
+        this.finishBeat.expiresAtMs - this.finishBeat.startedAtMs,
+      );
+      const beatProgress = Math.min(
+        0.999,
+        Math.max(0, (nowMs - this.finishBeat.startedAtMs) / beatDuration),
+      );
       const frameIndex =
         this.finishBeat.frames[
           Math.floor(beatProgress * this.finishBeat.frames.length)
@@ -866,7 +926,9 @@ export class PetBrain {
       const act = best.action;
       const frames = loopFramesForAction(act);
       const pill =
-        best.toolName && this.settings.showToolBubbles && !this.settings.quietMode
+        best.toolName &&
+        this.settings.showToolBubbles &&
+        !this.settings.quietMode
           ? {
               kind: "tool" as const,
               icon: getActionIcon(act),
@@ -891,7 +953,10 @@ export class PetBrain {
         this.sleepTransitionStartedAtMs = nowMs;
       }
       const fallingFrames = loopFramesForAction("falling_asleep");
-      const fallingFps = Math.max(0.5, baseFpsForAction("falling_asleep") * mult);
+      const fallingFps = Math.max(
+        0.5,
+        baseFpsForAction("falling_asleep") * mult,
+      );
       const fallingDurationMs = (fallingFrames.length / fallingFps) * 1000;
       const sleepElapsed = Math.max(0, nowMs - this.sleepTransitionStartedAtMs);
       if (sleepElapsed < fallingDurationMs) {
@@ -924,29 +989,8 @@ export class PetBrain {
     }
 
     this.sleepTransitionStartedAtMs = null;
-
-    // Periodic charming little-fish idle trick during awake calm idle (disabled in Calm mode)
-    if (this.idleFishStartedAtMs === null && this.settings.motionLevel !== "calm" && nowMs >= this.nextIdleFishAtMs) {
-      this.idleFishStartedAtMs = nowMs;
-    }
-    if (this.idleFishStartedAtMs !== null) {
-      this.wasInTransit = false;
-      const frames = loopFramesForAction("idle_fish");
-      const fps = baseFpsForAction("idle_fish") * mult;
-      const elapsed = Math.max(0, nowMs - this.idleFishStartedAtMs);
-      const idx = Math.min(frames.length - 1, Math.floor((elapsed / 1000) * fps));
-      return {
-        action: "idle_fish",
-        clipId: "idle_fish",
-        frameIndex: frames[idx],
-        fps,
-        facing: "left",
-        accessory,
-        companionApps,
-        pill: null,
-      };
-    }
-
+    // idle_fish is now a three-act reaction owned by the director, not a
+    // base-layer clip. Plain idle is the only thing left to draw here.
     return this.buildFrame(
       "idle_calm",
       loopFramesForAction("idle_calm"),
@@ -956,6 +1000,48 @@ export class PetBrain {
       companionApps,
       null,
     );
+  }
+
+  /**
+   * Edge-triggered telemetry: one state record and one visible-frame record per
+   * change, never per tick. P2 offline tooling can replay a whole gesture from
+   * the export without flooding the production console.
+   */
+  private recordTelemetry(
+    frame: PetVisualFrame,
+    base: PetVisualFrame,
+    nowMs: number,
+  ): void {
+    const layer = frame.reaction;
+    const key = [
+      frame.action,
+      frame.clipId,
+      frame.frameIndex,
+      layer?.kind ?? "-",
+      layer?.phase ?? "-",
+      base.action,
+      base.frameIndex,
+    ].join(":");
+    if (key === this.lastTelemetryKey) return;
+    this.lastTelemetryKey = key;
+
+    const snapshot = this.director.snapshot();
+    petTelemetry.record("state", {
+      atMs: nowMs,
+      action: frame.action,
+      baseAction: base.action,
+      reaction: snapshot?.kind ?? null,
+      phase: snapshot?.phase ?? null,
+      priority: snapshot?.priority ?? 0,
+      intensity: snapshot?.intensity ?? 0,
+    });
+    petTelemetry.record("visible_frame", {
+      atMs: nowMs,
+      clipId: frame.clipId,
+      frameIndex: frame.frameIndex,
+      fps: frame.fps,
+      phase: snapshot?.phase ?? "none",
+    });
   }
 
   private pickHighestPrioritySession(): SessionState | null {

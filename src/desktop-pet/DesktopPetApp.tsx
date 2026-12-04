@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { getNextMilestone, PetBrain, type PetVisualFrame } from "./brain";
 import { formatCostUsd, formatTokensCompact, getPetTexts } from "./i18n";
 import { PET_SIZE_PX, renderPetCanvas } from "./renderer";
+import { enablePetTelemetry, petTelemetry } from "./telemetry";
 import { loadMissWhalePack, type LoadedSpritePack } from "./sprites";
 import {
   DEFAULT_DESKTOP_PET_SETTINGS,
@@ -62,7 +70,9 @@ export function DesktopPetApp() {
   const menuOpenRef = useRef(false);
   menuOpenRef.current = menuPos !== null;
   const lastPillKeyRef = useRef<string>("");
-  const lastWalkActionRef = useRef<"none" | "token_slow" | "token_fast">("none");
+  const lastWalkActionRef = useRef<"none" | "token_slow" | "token_fast">(
+    "none",
+  );
   const walkStepInFlightRef = useRef(false);
 
   // Click cadence state for pat (1 click), usage toggle (double-click), poke (3+ rapid clicks)
@@ -121,7 +131,9 @@ export function DesktopPetApp() {
       .then((loaded) => {
         if (alive) setPack(loaded);
       })
-      .catch((err) => console.error("[DesktopPet] Failed to load sprite pack:", err));
+      .catch((err) =>
+        console.error("[DesktopPet] Failed to load sprite pack:", err),
+      );
     return () => {
       alive = false;
     };
@@ -134,7 +146,9 @@ export function DesktopPetApp() {
 
     const setup = async () => {
       try {
-        const boot = await invoke<DesktopPetBootstrap>("desktop_pet_get_bootstrap");
+        const boot = await invoke<DesktopPetBootstrap>(
+          "desktop_pet_get_bootstrap",
+        );
         if (disposed) return;
         setSettings(boot.settings);
         setLanguage(boot.language);
@@ -178,13 +192,23 @@ export function DesktopPetApp() {
         const t = e.newValue || "system";
         const dark =
           t === "dark" ||
-          (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+          (t === "system" &&
+            matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.classList.toggle("dark", dark);
       }
     };
     window.addEventListener("storage", onStorage);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+Shift+D: copy the animation timeline to the clipboard.
+      // Press once to arm recording, play with the pet, press again to copy.
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        enablePetTelemetry();
+        const json = JSON.stringify(petTelemetry.export(), null, 2);
+        void navigator.clipboard?.writeText(json).catch(() => {});
+        return;
+      }
       if (e.key === "Escape") {
         setMenuPos(null);
         setShowSummary(false);
@@ -192,11 +216,23 @@ export function DesktopPetApp() {
     };
     window.addEventListener("keydown", onKeyDown);
 
+    // Losing focus mid-drag must not leave the pet stuck in the held pose.
+    const onBlur = () => {
+      const st = dragStateRef.current;
+      if (!st?.moved) return;
+      dragStateRef.current = null;
+      setDragging(false);
+      brainRef.current.cancelDrag(Date.now());
+      invoke("desktop_pet_save_position").catch(() => {});
+    };
+    window.addEventListener("blur", onBlur);
+
     return () => {
       disposed = true;
       unlisteners.forEach((off) => off());
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
       if (singleClickTimerRef.current !== null) {
         window.clearTimeout(singleClickTimerRef.current);
       }
@@ -272,6 +308,15 @@ export function DesktopPetApp() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    // DEV builds enable it automatically. Release builds can opt in via
+    // localStorage, or just use the export shortcut below (it enables itself).
+    if (
+      import.meta.env.DEV ||
+      window.localStorage.getItem("cc-switch-pet-telemetry") === "1"
+    ) {
+      enablePetTelemetry();
+    }
+
     canvas.width = Math.round(WINDOW_W * dpr);
     canvas.height = Math.round(WINDOW_H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -294,10 +339,27 @@ export function DesktopPetApp() {
         setActivePill(frame.pill);
       }
 
+      const reaction = frame.reaction ?? null;
       const hasAnimatedOverlay =
-        frame.accessory !== "none" || frame.companionApps.length > 1;
-      const drawKey = `${frame.clipId}:${frame.frameIndex}:${frame.facing}:${frame.accessory}:${frame.companionApps.join(",")}:${settingsRef.current.size}`;
-      const minOverlayInterval = frame.action === "sleep" ? 650 : 120;
+        frame.accessory !== "none" ||
+        frame.companionApps.length > 1 ||
+        reaction !== null;
+      // Reaction phases carry their own secondary motion and symbol pulse.
+      const drawKey = [
+        frame.clipId,
+        frame.frameIndex,
+        frame.facing,
+        frame.accessory,
+        frame.companionApps.join(","),
+        settingsRef.current.size,
+        reaction?.kind ?? "-",
+        reaction?.phase ?? "-",
+        reaction?.bobPx ?? 0,
+        reaction?.settlePx ?? 0,
+        reaction?.sparkle ? 1 : 0,
+      ].join(":");
+      const minOverlayInterval =
+        frame.action === "sleep" ? 650 : reaction ? 50 : 120;
 
       if (
         drawKey !== lastDrawKey ||
@@ -305,8 +367,16 @@ export function DesktopPetApp() {
       ) {
         lastDrawKey = drawKey;
         lastDrawMs = now;
-        const sizePx = PET_SIZE_PX[settingsRef.current.size] ?? PET_SIZE_PX.normal;
+        const sizePx =
+          PET_SIZE_PX[settingsRef.current.size] ?? PET_SIZE_PX.normal;
         renderPetCanvas(ctx, pack, frame, WINDOW_W, WINDOW_H, sizePx, now);
+        petTelemetry.record("draw", {
+          atMs: now,
+          action: frame.action,
+          clipId: frame.clipId,
+          frameIndex: frame.frameIndex,
+          phase: reaction?.phase ?? "none",
+        });
       }
 
       // Real desktop movement during slow/fast token transit (pauses while dragging or menu open)
@@ -330,7 +400,8 @@ export function DesktopPetApp() {
               ? 1.25
               : 1.0;
         // Logical px per ~40ms walk tick: slow ~45 px/s, fast ~110 px/s
-        const speedPxPerSec = (curWalk === "token_fast" ? 110 : 45) * motionMult;
+        const speedPxPerSec =
+          (curWalk === "token_fast" ? 110 : 45) * motionMult;
         const stepPx = (speedPxPerSec * 40) / 1000;
         const dx = frame.facing === "left" ? -stepPx : stepPx;
         walkStepInFlightRef.current = true;
@@ -355,13 +426,15 @@ export function DesktopPetApp() {
       const nextMs =
         curWalk !== "none"
           ? 40
-          : frame.action === "sleep" || frame.action === "doze"
-            ? 160
-            : frame.action === "falling_asleep"
-              ? 110
-              : frame.action === "idle_calm" && !hasAnimatedOverlay
-                ? 140
-                : 85;
+          : reaction
+            ? 50
+            : frame.action === "sleep" || frame.action === "doze"
+              ? 160
+              : frame.action === "falling_asleep"
+                ? 110
+                : frame.action === "idle_calm" && !hasAnimatedOverlay
+                  ? 140
+                  : 85;
       timerId = window.setTimeout(tickLoop, nextMs);
     };
 
@@ -372,16 +445,19 @@ export function DesktopPetApp() {
     };
   }, [pack, dpr]);
 
-  const updatePetSetting = useCallback(async (patch: Partial<DesktopPetSettings>) => {
-    const next: DesktopPetSettings = { ...settingsRef.current, ...patch };
-    setSettings(next);
-    brainRef.current.updateSettings(next);
-    try {
-      await invoke("desktop_pet_update_settings", { settings: next });
-    } catch (err) {
-      console.error("[DesktopPet] Failed to update settings:", err);
-    }
-  }, []);
+  const updatePetSetting = useCallback(
+    async (patch: Partial<DesktopPetSettings>) => {
+      const next: DesktopPetSettings = { ...settingsRef.current, ...patch };
+      setSettings(next);
+      brainRef.current.updateSettings(next);
+      try {
+        await invoke("desktop_pet_update_settings", { settings: next });
+      } catch (err) {
+        console.error("[DesktopPet] Failed to update settings:", err);
+      }
+    },
+    [],
+  );
 
   const handleOpenMain = useCallback((section: "usage" | "settings") => {
     setMenuPos(null);
@@ -404,6 +480,7 @@ export function DesktopPetApp() {
   // - Pointer drag > 4px = pick up & move window smoothly across monitors
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    petTelemetry.record("pointer_down", { atMs: Date.now() });
     setMenuPos(null);
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStateRef.current = {
@@ -437,7 +514,10 @@ export function DesktopPetApp() {
     }
   };
 
-  const finishDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+  const finishDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cancelled: boolean,
+  ) => {
     const st = dragStateRef.current;
     if (!st || st.pointerId !== e.pointerId) return;
     dragStateRef.current = null;
@@ -448,8 +528,14 @@ export function DesktopPetApp() {
     }
 
     if (st.moved) {
+      const now = Date.now();
       setDragging(false);
-      brainRef.current.setDragging(false);
+      if (cancelled) {
+        // Safe exit: no playful aftermath when the gesture was aborted.
+        brainRef.current.cancelDrag(now);
+      } else {
+        brainRef.current.setDragging(false, now);
+      }
       invoke("desktop_pet_save_position").catch(() => {});
       return;
     }
@@ -488,8 +574,14 @@ export function DesktopPetApp() {
     e.stopPropagation();
     const menuW = 196;
     const menuH = 236;
-    const x = Math.max(8, Math.min(WINDOW_W - menuW - 8, e.clientX - menuW * 0.5));
-    const y = Math.max(8, Math.min(WINDOW_H - menuH - 8, e.clientY - menuH * 0.65));
+    const x = Math.max(
+      8,
+      Math.min(WINDOW_W - menuW - 8, e.clientX - menuW * 0.5),
+    );
+    const y = Math.max(
+      8,
+      Math.min(WINDOW_H - menuH - 8, e.clientY - menuH * 0.65),
+    );
     setMenuPos({ x, y });
   };
 
@@ -531,7 +623,11 @@ export function DesktopPetApp() {
       className="pet-stage"
       onContextMenu={(e) => e.preventDefault()}
       onMouseDown={(e) => {
-        if (menuPos && menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        if (
+          menuPos &&
+          menuRef.current &&
+          !menuRef.current.contains(e.target as Node)
+        ) {
           setMenuPos(null);
         }
       }}
@@ -569,7 +665,10 @@ export function DesktopPetApp() {
           {/* 24-hour pixel bar sparkline */}
           <div className="pet-sparkline" title="00:00 – 23:00">
             {sparkline.hours.map((val, hour) => {
-              const pct = val > 0 ? Math.max(12, Math.round((val / sparkline.maxVal) * 100)) : 8;
+              const pct =
+                val > 0
+                  ? Math.max(12, Math.round((val / sparkline.maxVal) * 100))
+                  : 8;
               const cls =
                 val > 0 && hour === sparkline.peakHour
                   ? "pet-spark-bar peak"
@@ -703,7 +802,9 @@ export function DesktopPetApp() {
                   key={opt.value}
                   type="button"
                   className={`pet-menu-seg ${settings.motionLevel === opt.value ? "active" : ""}`}
-                  onClick={() => void updatePetSetting({ motionLevel: opt.value })}
+                  onClick={() =>
+                    void updatePetSetting({ motionLevel: opt.value })
+                  }
                 >
                   {opt.label}
                 </button>

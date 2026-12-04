@@ -58,6 +58,30 @@ export type PetAction =
 
 export type MilestoneAccessory = "none" | "star" | "flower" | "bow" | "crown";
 
+export interface PetPill {
+  kind: "tool" | "milestone" | "alert";
+  icon: string;
+  text: string;
+}
+
+export interface PetReactionLayer {
+  kind:
+    | "drag"
+    | "idle_fish"
+    | "patted"
+    | "poked"
+    | "failover_alert"
+    | "celebrate_milestone"
+    | "budget_hot";
+  phase: "enter" | "hold" | "exit";
+  priority: number;
+  intensity: number;
+  emotion: "anger" | "happy" | "alert" | "calm";
+  bobPx: number;
+  settlePx: number;
+  sparkle: boolean;
+}
+
 export interface DesktopPetPosition {
   monitorName?: string | null;
   xRatio: number;

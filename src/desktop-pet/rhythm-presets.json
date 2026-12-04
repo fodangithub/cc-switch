@@ -1,0 +1,53 @@
+{
+  "activePreset": "expressive",
+  "presets": {
+    "conservative": {
+      "fps": 5,
+      "enterMs": 600,
+      "holdMinMs": 1100,
+      "exitMs": 400,
+      "minKeyFrameMs": 120,
+      "pokeEnterMs": 120,
+      "pokeHoldMs": 800,
+      "patFps": 5,
+      "patTailHoldMs": 240,
+      "motion": {
+        "calm": {
+          "secondaryAmplitude": 0,
+          "sparkle": false,
+          "intensity": 0.75
+        },
+        "normal": { "secondaryAmplitude": 1, "sparkle": true, "intensity": 1 },
+        "lively": {
+          "secondaryAmplitude": 1.5,
+          "sparkle": true,
+          "intensity": 1.15
+        }
+      }
+    },
+    "expressive": {
+      "fps": 4,
+      "enterMs": 750,
+      "holdMinMs": 1500,
+      "exitMs": 500,
+      "minKeyFrameMs": 200,
+      "pokeEnterMs": 200,
+      "pokeHoldMs": 900,
+      "patFps": 5,
+      "patTailHoldMs": 300,
+      "motion": {
+        "calm": {
+          "secondaryAmplitude": 0,
+          "sparkle": false,
+          "intensity": 0.75
+        },
+        "normal": { "secondaryAmplitude": 1, "sparkle": true, "intensity": 1 },
+        "lively": {
+          "secondaryAmplitude": 1.5,
+          "sparkle": true,
+          "intensity": 1.15
+        }
+      }
+    }
+  }
+}

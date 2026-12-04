@@ -1,5 +1,5 @@
 import type { LoadedSpritePack } from "./sprites";
-import type { MilestoneAccessory, PetSize } from "./types";
+import type { MilestoneAccessory, PetReactionLayer, PetSize } from "./types";
 import type { PetVisualFrame } from "./brain";
 
 export const PET_SIZE_PX: Record<PetSize, number> = {
@@ -43,9 +43,14 @@ export function renderPetCanvas(
   const fh = pack.manifest.frameHeight;
   const sx = frame.frameIndex * fw;
 
+  // Secondary motion belongs to the reaction layer, not the base clip. Body,
+  // badge and orbs share one anchor so the silhouette never tears apart.
+  const reaction: PetReactionLayer | null = frame.reaction ?? null;
+  const offsetY = reaction ? reaction.bobPx + reaction.settlePx : 0;
+
   // Anchor pet cleanly near the bottom-center of the canvas so bubbles float above her head
   const dx = Math.round((canvasWidth - petSizePx) * 0.5);
-  const dy = Math.round(canvasHeight - petSizePx - 14);
+  const dy = Math.round(canvasHeight - petSizePx - 14) + offsetY;
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
@@ -65,12 +70,30 @@ export function renderPetCanvas(
   // Subtle vertical bob synchronized with frame index for floating accessories/orbs
   const bob = Math.sin(nowMs / 480) * 2.2;
 
+  // 0. Short-lived sparkles for the happy entry beat only. The upper-right
+  //    corner is reserved for the token-usage gadget — never draw anything there.
+  if (reaction?.sparkle) {
+    drawSparkles(
+      ctx,
+      dx + petSizePx * 0.14,
+      dy + petSizePx * 0.22,
+      petSizePx / 168,
+      nowMs,
+    );
+  }
+
   // 1. Floating Pixel Milestone Badge cleanly beside Miss Whale's right side
   //    (clear of her headband, visor, thought cloud, and sleep/drag poses)
   if (frame.accessory !== "none") {
     const badgeX = dx + petSizePx * 0.94;
     const badgeY = dy + petSizePx * 0.24 + bob;
-    drawPixelMilestoneBadge(ctx, frame.accessory, badgeX, badgeY, petSizePx / 168);
+    drawPixelMilestoneBadge(
+      ctx,
+      frame.accessory,
+      badgeX,
+      badgeY,
+      petSizePx / 168,
+    );
   }
 
   // 2. Multi-Session Companion Orbs (up to 3 tiny app-colored pixel orbs when > 1 session is active)
@@ -84,6 +107,33 @@ export function renderPetCanvas(
       nowMs,
     );
   }
+}
+
+/** Three short-lived pixel sparkles for the happy entry beat only. */
+function drawSparkles(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  nowMs: number,
+): void {
+  const s = Math.max(2, Math.round(2.4 * scale));
+  const spots = [
+    { dx: 0, dy: 0, phase: 0 },
+    { dx: 11 * scale, dy: -9 * scale, phase: 1.4 },
+    { dx: -8 * scale, dy: 10 * scale, phase: 2.6 },
+  ];
+  ctx.save();
+  ctx.fillStyle = "#FDE68A";
+  for (const spot of spots) {
+    ctx.globalAlpha =
+      0.35 + 0.65 * Math.abs(Math.sin(nowMs / 260 + spot.phase));
+    const cx = Math.round(x + spot.dx);
+    const cy = Math.round(y + spot.dy);
+    ctx.fillRect(cx - s / 2, cy - s * 1.5, s, s * 3);
+    ctx.fillRect(cx - s * 1.5, cy - s / 2, s * 3, s);
+  }
+  ctx.restore();
 }
 
 /** Crisp 9x9 hand-authored pixel-art badge icons matching Miss Whale's dark navy outline palette. */
@@ -211,7 +261,9 @@ function drawCompanionOrbs(
     const colors = APP_ORB_COLORS[app.toLowerCase()] ?? APP_ORB_COLORS.default;
     const phase = nowMs / 550 + idx * 2.1;
     const ox = Math.round(baseX + Math.cos(phase) * 4 * scale);
-    const oy = Math.round(baseY + idx * (16 * scale) + Math.sin(phase) * 3.5 * scale);
+    const oy = Math.round(
+      baseY + idx * (16 * scale) + Math.sin(phase) * 3.5 * scale,
+    );
 
     // Outer glow
     ctx.fillStyle = colors.glow;
@@ -233,7 +285,12 @@ function drawCompanionOrbs(
 
     // Crisp pixel highlight specular dot
     ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(ox - Math.round(r * 0.45), oy - Math.round(r * 0.45), Math.max(2, Math.round(2 * scale)), Math.max(2, Math.round(2 * scale)));
+    ctx.fillRect(
+      ox - Math.round(r * 0.45),
+      oy - Math.round(r * 0.45),
+      Math.max(2, Math.round(2 * scale)),
+      Math.max(2, Math.round(2 * scale)),
+    );
   });
   ctx.restore();
 }

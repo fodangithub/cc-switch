@@ -14,264 +14,105 @@
   "clips": {
     "idle_calm": {
       "file": "stand-idle.png",
-      "fps": 5.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "fps": 3.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     },
     "idle_fish": {
       "file": "idle.png",
-      "fps": 7.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ],
+      "fps": 4.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7],
       "oneShot": true
     },
     "falling_asleep": {
       "file": "falling-asleep.png",
       "fps": 3.6,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ],
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7],
       "oneShot": true,
-      "dozeFrames": [
-        0,
-        1,
-        2,
-        3
-      ]
+      "dozeFrames": [0, 1, 2, 3]
     },
     "sleep": {
       "file": "sleeping.png",
       "fps": 3.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     },
     "token_slow": {
       "file": "slow-token-transit.png",
-      "fps": 8.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "fps": 4.5,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     },
     "token_fast": {
       "file": "fast-token-transit.png",
-      "fps": 11.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "fps": 7.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     },
     "read_book": {
       "file": "grep.png",
-      "fps": 7.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "fps": 5.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5],
       "finishFrame": 7,
-      "finishFrames": [
-        6,
-        7
-      ],
+      "finishFrames": [6, 7],
       "finishHoldMs": 700
     },
     "web_computer": {
       "file": "web-search.png",
-      "fps": 7.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "fps": 5.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5],
       "finishFrame": 7,
-      "finishFrames": [
-        6,
-        7
-      ],
+      "finishFrames": [6, 7],
       "finishHoldMs": 700
     },
     "terminal_hack": {
       "file": "bash-terminal.png",
-      "fps": 8.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "fps": 5.5,
+      "loopFrames": [0, 1, 2, 3, 4, 5],
       "finishFrame": 7,
-      "finishFrames": [
-        6,
-        7
-      ],
+      "finishFrames": [6, 7],
       "finishHoldMs": 800
     },
     "craft_edit": {
       "file": "edit-write.png",
-      "fps": 7.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "fps": 5.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5],
       "finishFrame": 7,
-      "finishFrames": [
-        6,
-        7
-      ],
+      "finishFrames": [6, 7],
       "finishHoldMs": 700
     },
     "think_cloud": {
       "file": "think.png",
-      "fps": 5.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
+      "fps": 4.5,
+      "loopFrames": [0, 1, 2, 3, 4, 5],
       "finishFrame": 7,
-      "finishFrames": [
-        6,
-        7
-      ],
+      "finishFrames": [6, 7],
       "finishHoldMs": 650
     },
     "summon_subagent": {
       "file": "subagent.png",
-      "fps": 8.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "fps": 5.5,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     },
     "celebrate_milestone": {
       "file": "milestone-celebrate.png",
-      "fps": 9.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ],
+      "fps": 6.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7],
       "oneShot": true
     },
     "failover_alert": {
       "file": "error-failover.png",
-      "fps": 7.5,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ],
+      "fps": 4.5,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7],
       "oneShot": true,
-      "budgetFrames": [
-        2,
-        3,
-        4,
-        5
-      ]
+      "budgetFrames": [2, 3, 4, 5]
     },
     "patted": {
       "file": "pat-happy.png",
-      "fps": 8.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ],
+      "fps": 5.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7],
       "oneShot": true
     },
     "held_drag": {
       "file": "drag-held.png",
-      "fps": 9.0,
-      "loopFrames": [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7
-      ]
+      "fps": 4.0,
+      "loopFrames": [0, 1, 2, 3, 4, 5, 6, 7]
     }
   }
 }
