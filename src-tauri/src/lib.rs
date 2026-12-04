@@ -541,7 +541,7 @@ pub fn run() {
 
     let window_state = tauri_plugin_window_state::Builder::default()
         .with_state_flags(window_state_flags())
-        .with_denylist(&[tray_panel::PANEL_LABEL]);
+        .with_denylist(&[tray_panel::PANEL_LABEL, desktop_pet::PET_LABEL]);
     #[cfg(target_os = "linux")]
     let window_state = window_state.skip_initial_state("main");
 
