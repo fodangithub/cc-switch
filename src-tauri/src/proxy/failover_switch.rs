@@ -155,6 +155,8 @@ impl FailoverSwitchManager {
             }
         }
 
+        crate::desktop_pet::activity::report_failover(app_type, Some(provider_name), "failover");
+
         Ok(switched)
     }
 }

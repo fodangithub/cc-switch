@@ -63,6 +63,16 @@ fn merge_settings_for_save(
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     // 轻量模式状态只由进入 / 退出轻量模式时写，前端缓存里的值总是旧的。
     incoming.lightweight_mode = existing.lightweight_mode;
+    // 桌面宠物位置可能被拖拽更新，若前端保存未携带位置则保留现有位置。
+    match (&mut incoming.desktop_pet, &existing.desktop_pet) {
+        (None, Some(existing_pet)) => {
+            incoming.desktop_pet = Some(existing_pet.clone());
+        }
+        (Some(incoming_pet), Some(existing_pet)) if incoming_pet.position.is_none() => {
+            incoming_pet.position = existing_pet.position.clone();
+        }
+        _ => {}
+    }
     incoming
 }
 
@@ -117,6 +127,8 @@ pub async fn save_settings(
         != existing.preserve_codex_official_auth_on_switch;
     let qoder_edition_changed =
         crate::qoder_config::edition_for(&merged) != crate::qoder_config::edition_for(&existing);
+    let next_desktop_pet = merged.desktop_pet.clone();
+    let desktop_pet_changed = next_desktop_pet != existing.desktop_pet;
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -140,6 +152,15 @@ pub async fn save_settings(
     } else if visible_apps_changed {
         // 托盘只列应用页里开着的应用：不管从哪条路径保存（侧栏「从侧栏隐藏」不会再调
         // update_tray_menu），开关一变就重建托盘。
+        crate::tray::refresh_tray_menu(&app);
+    }
+
+    // 桌面宠物设置变更时立即同步窗口状态并广播给宠物窗口。
+    if desktop_pet_changed {
+        let pet_cfg = next_desktop_pet.unwrap_or_default();
+        if let Err(err) = crate::desktop_pet::sync_enabled_state(&app, &pet_cfg) {
+            log::warn!("[DesktopPet] 同步桌面宠物状态失败: {err}");
+        }
         crate::tray::refresh_tray_menu(&app);
     }
 

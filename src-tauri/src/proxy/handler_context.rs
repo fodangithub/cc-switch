@@ -240,6 +240,12 @@ impl RequestContext {
             }
         };
 
+        crate::desktop_pet::sse_sniffer::observe_request_start(
+            app_type_str,
+            &session_id,
+            Some(&request_model),
+        );
+
         Ok(Self {
             start_time,
             app_config,

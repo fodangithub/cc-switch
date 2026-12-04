@@ -12,6 +12,7 @@ export interface PanelTexts {
   quit: string;
   settings: string;
   lightweightMode: string;
+  desktopPet?: string;
   openPanel: string;
   configTab: string;
   usageTab: string;
@@ -94,6 +95,7 @@ export interface TrayPanelState {
   feedback: string | null;
   apps: PanelApp[];
   lightweight: boolean;
+  desktopPet?: boolean;
   quitHint: string | null;
 }
 

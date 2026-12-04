@@ -19,6 +19,7 @@ mod copilot_config;
 mod copilot_vscode;
 mod database;
 mod deeplink;
+mod desktop_pet;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -549,8 +550,10 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         // 拦截窗口关闭：根据设置决定是否最小化到托盘
         .on_window_event(|window, event| {
-            // 托盘面板自己处理关闭（只隐藏），不走主窗口的「最小化到托盘 / 退出」
-            if window.label() == tray_panel::PANEL_LABEL {
+            // 托盘面板与桌面宠物自己处理关闭（只隐藏），不走主窗口的「最小化到托盘 / 退出」
+            if window.label() == tray_panel::PANEL_LABEL
+                || window.label() == desktop_pet::PET_LABEL
+            {
                 return;
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -660,6 +663,7 @@ pub fn run() {
             // 也能向前端推送 `usage-log-recorded`。
             // 放在日志系统初始化之后，确保 init 的日志能正常输出。
             usage_events::init(app.handle().clone());
+            desktop_pet::init(app.handle().clone());
 
             // 初始化数据库
             let app_config_dir = crate::config::get_app_config_dir();
@@ -1584,6 +1588,8 @@ pub fn run() {
             }
 
 
+            desktop_pet::init_on_startup(app.handle());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2005,6 +2011,16 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
+            // Desktop pet
+            commands::desktop_pet_get_bootstrap,
+            commands::desktop_pet_set_enabled,
+            commands::desktop_pet_update_settings,
+            commands::desktop_pet_set_hit_rects,
+            commands::desktop_pet_move_by,
+            commands::desktop_pet_walk_step,
+            commands::desktop_pet_save_position,
+            commands::desktop_pet_open_main,
+            commands::desktop_pet_trigger_demo,
         ]);
 
     let app = builder
@@ -2111,6 +2127,7 @@ pub fn run() {
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
 pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    crate::desktop_pet::cleanup_on_exit(app_handle);
     // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
     if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
         agy.0.abandon_pending_logins().await;

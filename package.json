@@ -14,7 +14,11 @@
     "format:check": "prettier --check \"src/**/*.{js,jsx,ts,tsx,css,json}\" \"tests/**/*.{ts,tsx}\"",
     "knip": "knip",
     "test:unit": "vitest run",
-    "test:unit:watch": "vitest watch"
+    "test:unit:watch": "vitest watch",
+    "pet:analyze": "node scripts/pet-animation-lab.mjs analyze",
+    "pet:candidates": "node scripts/pet-animation-lab.mjs candidates",
+    "pet:demo-telemetry": "node scripts/pet-animation-lab.mjs demo",
+    "pet:review": "node scripts/pet-animation-lab.mjs review"
   },
   "keywords": [],
   "author": "Jason Young",

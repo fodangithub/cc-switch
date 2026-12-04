@@ -1027,6 +1027,11 @@ function App() {
 
   useTrayNavigation((navigation) => {
     const navigate = () => {
+      if (navigation.page === "usage") {
+        setUsageAppFilter("all");
+        openPage("usage");
+        return;
+      }
       if (navigation.section) {
         openSettings(navigation.section);
         return;

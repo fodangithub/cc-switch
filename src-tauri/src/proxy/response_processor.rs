@@ -217,8 +217,18 @@ pub async fn handle_streaming(
     // 获取流式超时配置
     let timeout_config = ctx.streaming_timeout_config();
 
-    // 创建带日志、超时与可选 model 回写的透传流
-    let logged_stream = create_logged_passthrough_stream_with_model_rewrite(
+    // 创建带日志、超时、可选 model 回写及桌面宠物 SSE 嗅探的透传流
+    let pet_ctx = crate::desktop_pet::is_active().then(|| {
+        crate::desktop_pet::sse_sniffer::PetStreamContext {
+            app_type: ctx.app_type_str,
+            session_id: ctx.session_id.clone(),
+            model: ctx
+                .outbound_model
+                .clone()
+                .or_else(|| Some(ctx.request_model.clone())),
+        }
+    });
+    let logged_stream = create_logged_passthrough_stream_inner(
         stream,
         ctx.tag,
         usage_collector,
@@ -226,6 +236,8 @@ pub async fn handle_streaming(
         connection_guard,
         terminal_hook,
         force_response_model,
+        MAX_PENDING_SSE_BYTES,
+        pet_ctx,
     );
 
     let body = axum::body::Body::from_stream(logged_stream);
@@ -276,6 +288,14 @@ pub async fn handle_non_streaming(
     // 解析并记录使用量。关闭 usage logging 时直接跳过，避免非流式响应整包 JSON parse。
     if usage_logging_enabled(state) {
         if let Ok(json_value) = serde_json::from_slice::<Value>(&body_bytes) {
+            if crate::desktop_pet::is_active() {
+                crate::desktop_pet::sse_sniffer::observe_non_streaming_json(
+                    ctx.app_type_str,
+                    &ctx.session_id,
+                    ctx.outbound_model.as_deref().or(Some(&ctx.request_model)),
+                    &json_value,
+                );
+            }
             // 解析使用量
             if let Some(usage) = (parser_config.response_parser)(&json_value) {
                 // 归因优先级：usage 解析出的模型 → 响应 model 字段 → 映射后的出站
@@ -342,6 +362,16 @@ pub async fn handle_non_streaming(
             );
         }
     } else {
+        if crate::desktop_pet::is_active() {
+            if let Ok(json_value) = serde_json::from_slice::<Value>(&body_bytes) {
+                crate::desktop_pet::sse_sniffer::observe_non_streaming_json(
+                    ctx.app_type_str,
+                    &ctx.session_id,
+                    ctx.outbound_model.as_deref().or(Some(&ctx.request_model)),
+                    &json_value,
+                );
+            }
+        }
         log::debug!("[{}] usage logging 已关闭，跳过非流式 usage 解析", ctx.tag);
     }
 
@@ -868,6 +898,17 @@ fn spawn_log_usage(
         .clone()
         .unwrap_or_else(|| ctx.request_model.clone());
     let latency_ms = ctx.latency_ms();
+    if crate::desktop_pet::is_active() {
+        let total_tokens = (usage.input_tokens as u64)
+            .saturating_add(usage.output_tokens as u64)
+            .saturating_add(usage.cache_read_tokens as u64)
+            .saturating_add(usage.cache_creation_tokens as u64);
+        crate::desktop_pet::activity::record_request_completion(
+            total_tokens,
+            usage.output_tokens as u64,
+            latency_ms,
+        );
+    }
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
 
@@ -1216,6 +1257,7 @@ async fn inspect_sse_event_block(
     collector: &Option<SseUsageCollector>,
     terminal_hook: &mut Option<crate::proxy::hyper_client::SuccessTerminalHook>,
     terminal_tracker: &mut SuccessTerminalTracker,
+    pet_ctx: &Option<crate::desktop_pet::sse_sniffer::PetStreamContext>,
 ) {
     if event_text.trim().is_empty() {
         return;
@@ -1246,6 +1288,9 @@ async fn inspect_sse_event_block(
     };
     if let Some(c) = collector {
         c.observe_data(event_name, data);
+    }
+    if let Some(pctx) = pet_ctx {
+        crate::desktop_pet::sse_sniffer::observe_sse_event(pctx, event_name, data);
     }
     if data.trim() != "[DONE]" {
         let collected = match collector {
@@ -1320,6 +1365,31 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
     force_response_model: Option<String>,
     max_pending_sse_bytes: usize,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    create_logged_passthrough_stream_inner(
+        stream,
+        tag,
+        usage_collector,
+        timeout_config,
+        connection_guard,
+        terminal_hook,
+        force_response_model,
+        max_pending_sse_bytes,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_logged_passthrough_stream_inner(
+    stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+    tag: &'static str,
+    usage_collector: Option<SseUsageCollector>,
+    timeout_config: StreamingTimeoutConfig,
+    connection_guard: Option<ActiveConnectionGuard>,
+    terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
+    force_response_model: Option<String>,
+    max_pending_sse_bytes: usize,
+    pet_ctx: Option<crate::desktop_pet::sse_sniffer::PetStreamContext>,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
         let _conn_guard = connection_guard;
         let mut sse = SseBuffer::with_max_pending_bytes(max_pending_sse_bytes);
@@ -1331,8 +1401,10 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("unknown"));
         let mut rewrite_active = force_model.is_some();
-        let inspect_sse_events =
-            collector.is_some() || terminal_hook.is_some() || log::log_enabled!(log::Level::Debug);
+        let inspect_sse_events = collector.is_some()
+            || terminal_hook.is_some()
+            || pet_ctx.is_some()
+            || log::log_enabled!(log::Level::Debug);
         let mut sse_overflow_warned = false;
         let mut is_first_chunk = true;
 
@@ -1402,6 +1474,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                 &collector,
                                 &mut terminal_hook,
                                 &mut terminal_tracker,
+                                &pet_ctx,
                             )
                             .await;
                             let is_message_start =
@@ -1440,6 +1513,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                             &collector,
                                             &mut terminal_hook,
                                             &mut terminal_tracker,
+                                            &pet_ctx,
                                         )
                                         .await;
                                     }
@@ -1466,6 +1540,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                     &collector,
                                     &mut terminal_hook,
                                     &mut terminal_tracker,
+                                    &pet_ctx,
                                 )
                                 .await;
                             }
