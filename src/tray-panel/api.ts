@@ -114,7 +114,7 @@ export interface PanelPlacement {
   gap: number;
   radius: number;
   layout: "floating" | "joined";
-  glass: "native" | "frosted";
+  glass: "native" | "wayland-blur" | "frosted";
   texts: PanelTexts;
 }
 
@@ -136,6 +136,7 @@ export interface PanelLayout {
 }
 
 export const SHOW_EVENT = "tray-panel-show";
+export const GLASS_EVENT = "tray-panel-glass";
 export const HIDE_EVENT = "tray-panel-hide";
 export const CHANGED_EVENT = "tray-panel-changed";
 
