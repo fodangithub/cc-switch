@@ -1913,6 +1913,16 @@ impl Database {
                 "0.20",
                 "10",
             ),
+            // Claude Mythos 5.2（2026-11-09 发布，仅限验证机构；与 Fable 5.2 同规格同价）
+            // 来源：https://platform.claude.com/docs/en/about-claude/pricing
+            (
+                "claude-mythos-5-2",
+                "Claude Mythos 5.2",
+                "8",
+                "40",
+                "0.20",
+                "10",
+            ),
             // Claude Fable 5.1 / Mythos 5.1（2026-09-01 发布；同 Fable 5 价，
             // 但缓存读为 0.025x = $0.25，非 Fable 5 的 $1）
             (
@@ -2115,6 +2125,9 @@ impl Database {
             // https://developers.openai.com/api/docs/models/gpt-6.2-astra
             ("gpt-6.2-sol", "GPT-6.2 Sol", "2", "10", "0.10", "2.50"),
             ("gpt-6.2-astra", "GPT-6.2 Astra", "8", "40", "0.40", "10"),
+            // Standard 短上下文价，缓存写入按 30 分钟计。
+            // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+            ("gpt-6.3-astra", "GPT-6.3 Astra", "8", "40", "0.40", "10"),
             // GPT-6.1 Sol: Standard short-context pricing; cached input is 0.05× input.
             // https://developers.openai.com/api/docs/models/gpt-6.1-sol
             ("gpt-6.1-sol", "GPT-6.1 Sol", "2", "10", "0.10", "2.50"),

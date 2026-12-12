@@ -22,6 +22,7 @@ use super::{
     providers::{
         codex_chat_common::extract_reasoning_field_text,
         codex_chat_history::record_responses_sse_stream,
+        codex_responses_sse::stamp_sequence_numbers,
         get_adapter, get_claude_api_format,
         streaming::create_anthropic_sse_stream,
         streaming_codex_anthropic::{
@@ -609,6 +610,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         state,
         &log.provider_id,
         log.multiplier,
+        false,
         log.app_type,
         &log.model,
         &log.request_model,
@@ -786,6 +788,7 @@ async fn handle_claude_transform(
                                 &state,
                                 &provider_id,
                                 multiplier,
+                                false,
                                 app_type_str,
                                 &model,
                                 &request_model,
@@ -1365,23 +1368,34 @@ async fn handle_responses_for_app(
             .await;
     }
 
-    // Native Responses passthrough to a strict gateway (xAI) or Grok Build:
-    // restore flattened function-call names and rewrite whole-float tool
-    // arguments for xAI, and ensure output_text.annotations for Grok Build.
-    let xai_native = super::providers::provider_needs_responses_namespace_flatten(
+    // Native Responses passthrough that needs namespace restoration (xAI or
+    // OpenCode-Muse), xAI argument/schema compatibility, and/or Grok Build
+    // output_text.annotations normalization.
+    let restore_namespaces = super::providers::provider_needs_responses_namespace_flatten(
+        &ctx.provider,
+        ctx.outbound_model.as_deref(),
+    );
+    let xai_sanitize = super::providers::provider_needs_xai_responses_sanitize(
         &ctx.provider,
         ctx.outbound_model.as_deref(),
     );
     let add_annotations = matches!(app_type, AppType::GrokBuild);
-    if should_use_native_responses_compat(xai_native, add_annotations) {
+    let rewrite_options = NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations: add_annotations,
+    };
+    if should_use_native_responses_compat(
+        rewrite_options.restore_namespaces || rewrite_options.xai_sanitize,
+        rewrite_options.add_output_text_annotations,
+    ) {
         return handle_codex_xai_native_responses_rewrite(
             response,
             &ctx,
             &state,
             connection_guard,
             namespace_restore_map,
-            xai_native,
-            add_annotations,
+            rewrite_options,
         )
         .await;
     }
@@ -1668,10 +1682,18 @@ async fn handle_codex_late_arguments_repair(
         })
 }
 
-/// Response handler for native Responses to xAI (direct or Copilot): restore
-/// flattened `function_call` names and rewrite whole-float tool arguments.
-/// Error bodies pass through unchanged. Usage is collected exactly as
-/// `process_response` would (same `CODEX_PARSER_CONFIG`).
+/// Response handler for native Responses routes that need namespace restoration
+/// (xAI or OpenCode-Muse), xAI request/response sanitization (direct, Copilot,
+/// or related routes), and/or Grok Build annotation normalization. Error bodies
+/// pass through unchanged. Usage is collected exactly as `process_response`
+/// would (same `CODEX_PARSER_CONFIG`).
+#[derive(Clone, Copy, Debug)]
+struct NativeResponsesRewriteOptions {
+    restore_namespaces: bool,
+    xai_sanitize: bool,
+    add_output_text_annotations: bool,
+}
+
 async fn handle_codex_xai_native_responses_rewrite(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -1681,9 +1703,13 @@ async fn handle_codex_xai_native_responses_rewrite(
         String,
         transform_codex_responses_namespace::NamespacedName,
     >,
-    xai_native: bool,
-    add_output_text_annotations: bool,
+    options: NativeResponsesRewriteOptions,
 ) -> Result<axum::response::Response, ProxyError> {
+    let NativeResponsesRewriteOptions {
+        restore_namespaces,
+        xai_sanitize,
+        add_output_text_annotations,
+    } = options;
     let status = response.status();
 
     // Error bodies (and any non-SSE, non-success response) never contain
@@ -1712,7 +1738,7 @@ async fn handle_codex_xai_native_responses_rewrite(
         let stream = codex_native_responses_stream(response, ctx);
         let needs_late_arguments_repair = (matches!(ctx.app_type, AppType::Codex)
             && ctx.provider.is_github_copilot())
-            || (!xai_native
+            || (!xai_sanitize
                 && super::providers::provider_needs_responses_late_arguments_repair(&ctx.provider));
         let stream: std::pin::Pin<
             Box<dyn futures::Stream<Item = Result<Bytes, std::io::Error>> + Send>,
@@ -1729,7 +1755,8 @@ async fn handle_codex_xai_native_responses_rewrite(
             transform_codex_responses_xai_sanitize::create_xai_native_responses_sse_stream(
                 stream,
                 restore_map,
-                xai_native,
+                restore_namespaces,
+                xai_sanitize,
                 add_output_text_annotations,
             );
         let usage_collector =
@@ -1774,11 +1801,13 @@ async fn handle_codex_xai_native_responses_rewrite(
     // upstream).
     let compatible_bytes = match serde_json::from_slice::<Value>(&body_bytes) {
         Ok(mut value) => {
-            if xai_native {
+            if restore_namespaces {
                 transform_codex_responses_namespace::restore_response_namespaces(
                     &mut value,
                     &restore_map,
                 );
+            }
+            if xai_sanitize {
                 transform_codex_responses_xai_sanitize::normalize_xai_function_call_integer_arguments(
                     &mut value,
                 );
@@ -1804,6 +1833,8 @@ async fn handle_codex_xai_native_responses_rewrite(
                     .clone()
                     .unwrap_or_else(|| ctx.request_model.clone());
                 let app_type_str = ctx.app_type_str;
+                let fast = super::usage::codex_pricing::response_tier(&value)
+                    .unwrap_or(ctx.requested_fast);
                 tokio::spawn({
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
@@ -1815,6 +1846,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -1860,8 +1892,8 @@ async fn handle_codex_xai_native_responses_rewrite(
         })
 }
 
-fn should_use_native_responses_compat(xai_native: bool, add_annotations: bool) -> bool {
-    xai_native || add_annotations
+fn should_use_native_responses_compat(native_compat: bool, add_annotations: bool) -> bool {
+    native_compat || add_annotations
 }
 
 async fn handle_codex_chat_to_responses_transform(
@@ -1886,6 +1918,7 @@ async fn handle_codex_chat_to_responses_transform(
     if is_stream || response.is_sse() {
         let stream = response.bytes_stream();
         let sse_stream = create_responses_sse_stream_from_chat_with_context(stream, tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         let sse_stream = record_responses_sse_stream(
             sse_stream,
             state.codex_chat_history.clone(),
@@ -1894,6 +1927,7 @@ async fn handle_codex_chat_to_responses_transform(
 
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
+            let requested_fast = ctx.requested_fast;
             let provider_id = ctx.provider.id.clone();
             let multiplier = crate::provider::billing_multiplier(&ctx.provider);
             let request_model = ctx.request_model.clone();
@@ -1910,6 +1944,7 @@ async fn handle_codex_chat_to_responses_transform(
                 start_time,
                 Some(codex_stream_usage_event_filter),
                 move |events, first_token_ms| {
+                    let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                     // 上游遵守 OpenAI 语义省略 usage 时，Chat→Responses 转换器会合成一个
@@ -1939,6 +1974,7 @@ async fn handle_codex_chat_to_responses_transform(
                             &state,
                             &provider_id,
                             multiplier,
+                            fast,
                             app_type_str,
                             &model,
                             &request_model,
@@ -2031,6 +2067,8 @@ async fn handle_codex_chat_to_responses_transform(
             "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
         }))
     });
+    let fast =
+        super::usage::codex_pricing::response_tier(&chat_response).unwrap_or(ctx.requested_fast);
     let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &tool_context,
@@ -2060,6 +2098,7 @@ async fn handle_codex_chat_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    fast,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2154,6 +2193,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let stream = response.bytes_stream();
         let sse_stream =
             create_responses_sse_stream_from_anthropic_with_context(stream, codex_tool_context);
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2203,6 +2243,7 @@ async fn handle_codex_anthropic_to_responses_transform(
         let events =
             responses_sse_events_from_anthropic_message(&anthropic_response, codex_tool_context);
         let sse_stream = futures::stream::iter(events.into_iter().map(Ok::<Bytes, std::io::Error>));
+        let sse_stream = stamp_sequence_numbers(sse_stream);
         return build_codex_anthropic_sse_response(
             sse_stream,
             ctx,
@@ -2259,6 +2300,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     &state,
                     &provider_id,
                     multiplier,
+                    false,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2349,6 +2391,7 @@ fn build_codex_anthropic_sse_response(
                         &state,
                         &provider_id,
                         multiplier,
+                        false,
                         app_type_str,
                         &model,
                         &request_model,
@@ -2833,13 +2876,13 @@ pub async fn handle_agy(
         .strip_prefix(agy_project::PROXY_PREFIX)
         .unwrap_or(uri.path())
         .to_string();
-    // 聚合模型：先换成成员的上游模型名（可能还带着变体的 `@<档位>`），下面再处理变体。
+    // 聚合模型：先换成成员的上游模型名（可能还带着变体的 `@effort-<档位>`），下面再处理变体。
     let stack = match resolve_agy_stack_target(&state, &mut path, &mut body) {
         Ok(stack) => stack,
         Err(rejected) => return Ok(*rejected),
     };
     let mut body_changed = stack.is_some() && !path.starts_with("/v1beta/");
-    // 客户端选的模型（变体还带着 `@<档位>`），用量的 `request_model` 记它，看得出选了哪档
+    // 客户端选的模型（变体还带着 `@effort-<档位>`），用量的 `request_model` 记它，看得出选了哪档
     // （和会话导入一致）。genai 在路径里，openai 在请求体里。
     let client_model = if path.starts_with("/v1beta/") {
         crate::proxy::handler_context::extract_gemini_model_from_path(&path)
@@ -2848,7 +2891,7 @@ pub async fn handle_agy(
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    // 推理强度变体：去掉 `@<档位>`、覆盖强度。只有改过才重写 body 字节（重试按字节重放）。
+    // 推理强度变体：去掉 `@effort-<档位>`、覆盖强度。只有改过才重写 body 字节（重试按字节重放）。
     if let Some((rewritten, level)) =
         crate::proxy::providers::agy::rewrite_effort_variant(&path, &mut body)
     {
@@ -2938,7 +2981,7 @@ pub async fn handle_agy(
             if let Some(provider) = err.provider.take() {
                 ctx.provider = provider;
             }
-            // genai 请求体没有 `model`，失败行也要记上游名，不然会落回带 `@<档位>` 的
+            // genai 请求体没有 `model`，失败行也要记上游名，不然会落回带 `@effort-<档位>` 的
             // `request_model`，按模型统计多出一行
             ctx.outbound_model = err
                 .outbound_model
@@ -3029,8 +3072,15 @@ fn append_genai_models(list: &mut Value, models: Vec<Value>) {
     }
 }
 
-/// 路由那家没限定模型、聚合模式又有成员时：照常向上游取模型列表（单页，agy 一次要 1000 个），
-/// 把成员的模型接在后面。上游失败或回的不是列表时原样返回，不吞掉错误。
+/// 聚合模式下向默认那家取模型列表的总时限。agy 1.5.25 总共只等 15 秒，留出余量把成员的模型
+/// 返回给它。
+const AGY_MODEL_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// 路由那家没限定模型、聚合模式又有成员时：向上游取模型列表，把成员的模型接在后面。
+///
+/// 取法和 agy 直连时一样：先问 `/v1beta/models`，失败、为空或读不懂再问 `/v1/models`，两种
+/// 返回形状都认。都取不到时只返回成员的模型：成员和这家的上游无关，不该跟着一起消失（agy
+/// 拿不到列表会退回自带的 Gemini 3，#10238）。
 async fn agy_upstream_model_list_with(
     state: &ProxyState,
     ctx: RequestContext,
@@ -3039,44 +3089,66 @@ async fn agy_upstream_model_list_with(
     extensions: http::Extensions,
     stack_models: Vec<Value>,
 ) -> Result<axum::response::Response, ProxyError> {
-    let forwarder = ctx.create_forwarder(state);
-    let result = match forwarder
-        .forward_with_retry(
-            &AppType::Agy,
-            http::Method::GET,
-            endpoint,
-            super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
-            headers,
-            extensions,
-            ctx.get_providers(),
-        )
-        .await
-    {
-        Ok(result) => result,
-        Err(err) => {
-            log_forward_error(state, &ctx, false, &err.error).await;
-            return Err(err.error);
-        }
-    };
-    let response = result.response;
-    let status = response.status();
-    let response_headers = response.headers().clone();
-    let bytes = response.bytes_with_limit(MAX_REQUEST_BODY_BYTES).await?;
-    if status.is_success() {
-        if let Ok(mut list) = serde_json::from_slice::<Value>(&bytes) {
-            if list.get("models").is_some_and(Value::is_array) {
-                append_genai_models(&mut list, stack_models);
-                return Ok(Json(list).into_response());
+    let fetch = async {
+        for endpoint in [endpoint, "/v1/models"] {
+            let result = ctx
+                .create_forwarder(state)
+                .forward_with_retry(
+                    &AppType::Agy,
+                    http::Method::GET,
+                    endpoint,
+                    super::forwarder::ForwardBody::from_parsed(Value::Null, Bytes::new()),
+                    headers.clone(),
+                    extensions.clone(),
+                    ctx.get_providers(),
+                )
+                .await;
+            let decoded = match result {
+                Ok(result) => {
+                    read_decoded_body(result.response, ctx.tag, std::time::Duration::ZERO).await
+                }
+                Err(err) => {
+                    log_forward_error(state, &ctx, false, &err.error).await;
+                    Err(err.error)
+                }
+            };
+            match decoded {
+                Ok((_, _, bytes)) => {
+                    if let Some(list) = genai_list_from_upstream(&bytes) {
+                        return Some(list);
+                    }
+                    log::warn!("[agy] {endpoint} 返回的不是模型列表");
+                }
+                Err(error) => log::warn!("[agy] 取默认供应商的模型列表失败: {error}"),
             }
         }
+        None
+    };
+    let mut list = tokio::time::timeout(AGY_MODEL_LIST_TIMEOUT, fetch)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            log::warn!("[agy] 默认供应商的模型列表取不到，只返回聚合成员的模型");
+            json!({ "models": [] })
+        });
+    append_genai_models(&mut list, stack_models);
+    Ok(Json(list).into_response())
+}
+
+/// 上游的模型列表：Gemini 的 `models` 原样用，OpenAI 的 `data[].id` 换成 Gemini 的形状。
+/// 空列表和别的形状返回 `None`。
+fn genai_list_from_upstream(bytes: &[u8]) -> Option<Value> {
+    let list: Value = serde_json::from_slice(bytes).ok()?;
+    let non_empty = |key| list.get(key)?.as_array().filter(|items| !items.is_empty());
+    if non_empty("models").is_some() {
+        return Some(list);
     }
-    let mut builder = axum::response::Response::builder().status(status);
-    if let Some(content_type) = response_headers.get(http::header::CONTENT_TYPE) {
-        builder = builder.header(http::header::CONTENT_TYPE, content_type);
-    }
-    builder
-        .body(axum::body::Body::from(bytes))
-        .map_err(|error| ProxyError::Internal(format!("Failed to build response: {error}")))
+    let models: Vec<Value> = non_empty("data")?
+        .iter()
+        .filter_map(|entry| Some(json!({"name": format!("models/{}", entry.get("id")?.as_str()?)})))
+        .collect();
+    (!models.is_empty()).then(|| json!({ "models": models }))
 }
 
 fn should_use_claude_transform_streaming(
@@ -3762,6 +3834,7 @@ async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
     multiplier: rust_decimal::Decimal,
+    fast: bool,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -3799,6 +3872,12 @@ async fn log_usage(
         } else {
             model.clone()
         };
+        let multiplier = super::usage::codex_pricing::proxy_multiplier(
+            &app_type,
+            &pricing_model,
+            fast,
+            multiplier,
+        );
         logger.log_with_calculation(
             request_id,
             provider_id,
@@ -5962,8 +6041,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             restore_map,
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6022,8 +6104,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6075,8 +6160,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6106,8 +6194,11 @@ mod copilot_grok_responses_tests {
             &state,
             None,
             grok_namespace_restore_map(),
-            true,
-            false,
+            NativeResponsesRewriteOptions {
+                restore_namespaces: true,
+                xai_sanitize: true,
+                add_output_text_annotations: false,
+            },
         )
         .await
         .unwrap();
@@ -6234,7 +6325,7 @@ mod copilot_grok_responses_tests {
         assert_eq!(events[0]["part"]["annotations"], json!([]));
         assert_eq!(events[2]["part"]["annotations"], json!([]));
         // Late arguments repair reorders the late delta before done and populates arguments,
-        // while keeping whole floats untouched because xai_native is false.
+        // while keeping whole floats untouched because the xAI sanitize gate is off.
         assert_eq!(events[4]["type"], "response.function_call_arguments.delta");
         assert_eq!(events[4]["delta"], "{\"count\":2.0}");
         assert_eq!(events[5]["type"], "response.function_call_arguments.done");
@@ -6302,6 +6393,177 @@ mod copilot_grok_responses_tests {
         let output: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(output["output"][0]["content"][0]["annotations"], json!([]));
         assert_eq!(output["output"][1]["arguments"], "{\"count\":2.0}");
+    }
+}
+
+#[cfg(test)]
+mod agy_model_list_tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::provider::Provider;
+    use http_body_util::BodyExt;
+    use std::sync::{Arc, Mutex};
+
+    const GEMINI: &str = r#"{"models":[{"name":"gemini-a","displayName":"gemini-a","supportedGenerationMethods":null}],"nextPageToken":null}"#;
+    const OPENAI: &str = r#"{"object":"list","data":[{"id":"gemini-a"},{"object":"model"}]}"#;
+    const ERROR: &str = r#"{"error":{"message":"The model '' does not exist"}}"#;
+
+    /// 默认那家的上游对一个地址的回答。
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Plain(u16, &'static str),
+        Gzip(&'static str),
+        Hang,
+    }
+
+    impl Answer {
+        async fn respond(self) -> axum::response::Response {
+            match self {
+                Answer::Plain(status, body) => {
+                    (StatusCode::from_u16(status).unwrap(), body).into_response()
+                }
+                Answer::Gzip(body) => {
+                    let mut encoder =
+                        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                    std::io::Write::write_all(&mut encoder, body.as_bytes()).unwrap();
+                    (
+                        [(http::header::CONTENT_ENCODING, "gzip")],
+                        encoder.finish().unwrap(),
+                    )
+                        .into_response()
+                }
+                Answer::Hang => std::future::pending().await,
+            }
+        }
+    }
+
+    /// 取一次列表（成员只有 `ccs-b--m`），返回模型名和上游收到的请求。
+    async fn list(v1beta: Answer, v1: Answer) -> (Vec<String>, Vec<String>) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            log.lock().unwrap().push(uri.to_string());
+            async move {
+                match uri.path() {
+                    "/v1beta/models" => v1beta.respond().await,
+                    "/v1/models" => v1.respond().await,
+                    _ => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        let provider = Provider::with_id(
+            "a".into(),
+            "A".into(),
+            json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": format!("http://{addr}")}}),
+            None,
+        );
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("accept-encoding", "gzip".parse().unwrap());
+        // 直接指定默认那家，不用搭聚合模式的设备状态
+        let target = crate::mode::stack::StackTarget {
+            provider,
+            upstream_model: String::new(),
+            original_model: String::new(),
+        };
+        let ctx = RequestContext::new(
+            &state,
+            &Value::Null,
+            &headers,
+            AppType::Agy,
+            "Antigravity",
+            "agy",
+            Some(target),
+        )
+        .await
+        .unwrap();
+        let response = agy_upstream_model_list_with(
+            &state,
+            ctx,
+            "/v1beta/models?pageSize=1000",
+            headers,
+            http::Extensions::new(),
+            vec![json!({"name": "models/ccs-b--m"})],
+        )
+        .await
+        .unwrap();
+        server.abort();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response
+            .headers()
+            .contains_key(http::header::CONTENT_ENCODING));
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).expect("agy gets plain JSON");
+        let names = body["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["name"].as_str().unwrap().to_string())
+            .collect();
+        let seen = seen.lock().unwrap().clone();
+        (names, seen)
+    }
+
+    const V1BETA: &str = "/v1beta/models?pageSize=1000";
+
+    #[tokio::test]
+    async fn a_gzipped_upstream_list_is_decoded_before_members_are_appended() {
+        for answer in [Answer::Plain(200, GEMINI), Answer::Gzip(GEMINI)] {
+            let (names, seen) = list(answer, Answer::Plain(200, ERROR)).await;
+            assert_eq!(names, ["gemini-a", "models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_openai_list_is_used_when_the_gemini_one_is_not_available() {
+        // 和 agy 直连时一样：404、空列表、读不懂都再问 /v1/models
+        for v1beta in [
+            Answer::Plain(404, ERROR),
+            Answer::Plain(200, r#"{"models":[]}"#),
+            Answer::Plain(200, "<html></html>"),
+        ] {
+            let (names, seen) = list(v1beta, Answer::Gzip(OPENAI)).await;
+            assert_eq!(names, ["models/gemini-a", "models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA, "/v1/models"]);
+        }
+        // /v1beta/models 直接回 OpenAI 的形状也认，不用再问
+        let (names, seen) = list(Answer::Plain(200, OPENAI), Answer::Plain(404, ERROR)).await;
+        assert_eq!(names, ["models/gemini-a", "models/ccs-b--m"]);
+        assert_eq!(seen, [V1BETA]);
+    }
+
+    #[tokio::test]
+    async fn members_stay_listed_when_the_default_provider_has_no_usable_list() {
+        for answer in [
+            Answer::Plain(401, ERROR),
+            Answer::Plain(502, ERROR),
+            Answer::Plain(200, ERROR),
+            Answer::Plain(200, "<html></html>"),
+        ] {
+            let (names, seen) = list(answer, answer).await;
+            assert_eq!(names, ["models/ccs-b--m"]);
+            assert_eq!(seen, [V1BETA, "/v1/models"]);
+        }
+    }
+
+    /// 时钟暂停：空等时自动快进，不真等 10 秒。
+    #[tokio::test(start_paused = true)]
+    async fn members_are_returned_before_agy_gives_up_on_a_hanging_upstream() {
+        let started = tokio::time::Instant::now();
+        let (names, _) = list(Answer::Hang, Answer::Hang).await;
+        assert_eq!(names, ["models/ccs-b--m"]);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(15),
+            "agy waits 15 seconds in total, took {:?}",
+            started.elapsed()
+        );
     }
 }
 

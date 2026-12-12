@@ -521,8 +521,8 @@
                         </div>
                         <div id="claudeFields">
                             <div class="subpanel">
-                                <p class="hint">Claude Code 三档模型。中转站提供的是原版 Claude 模型时全部留空，Claude Code 会用自带的模型列表；只有 DeepSeek、Kimi 这类非原生模型才需要写上。</p>
-                                <div class="fields three">
+                                <p class="hint">Claude Code 四档模型。中转站提供的是原版 Claude 模型时全部留空，Claude Code 会用自带的模型列表；只有 DeepSeek、Kimi 这类非原生模型才需要写上。</p>
+                                <div class="fields">
                                     <div class="field">
                                         <label for="haikuModel">Haiku</label>
                                         <input class="input" type="text" id="haikuModel" placeholder="example-fast">
@@ -537,6 +537,11 @@
                                         <label for="opusModel">Opus</label>
                                         <input class="input" type="text" id="opusModel" placeholder="example-pro">
                                         <span class="hint"><code>ANTHROPIC_DEFAULT_OPUS_MODEL</code></span>
+                                    </div>
+                                    <div class="field">
+                                        <label for="fableModel">Fable</label>
+                                        <input class="input" type="text" id="fableModel" placeholder="example-max">
+                                        <span class="hint"><code>ANTHROPIC_DEFAULT_FABLE_MODEL</code></span>
                                     </div>
                                 </div>
                             </div>
@@ -783,8 +788,8 @@
                     <p class="lede">按 UTF-8 编码，中文没问题。编码结果可以直接放进链接的 <code>config</code> 或 <code>content</code> 参数（生成器会自动做这一步）；解码用来检查链接里的配置对不对。</p>
                     <div class="grid2">
                         <div class="card">
-                            <h3>编码</h3>
-                            <textarea class="input mono" id="encodeInput" rows="6" placeholder="输入要编码的文本，JSON、TOML、Markdown 都可以"></textarea>
+                            <h3 id="encodeHeading">编码</h3>
+                            <textarea class="input mono" id="encodeInput" aria-labelledby="encodeHeading" rows="6" placeholder="输入要编码的文本，JSON、TOML、Markdown 都可以"></textarea>
                             <div class="actions"><button type="button" class="btn neutral" onclick="encodeToBase64()">编码为 Base64</button></div>
                             <div id="encodeResult" style="display: none;">
                                 <div class="linkbox" id="encodeOutput"></div>
@@ -794,8 +799,8 @@
                             </div>
                         </div>
                         <div class="card">
-                            <h3>解码</h3>
-                            <textarea class="input mono" id="decodeInput" rows="6" placeholder="粘贴 Base64，例如 eyJlbnYiOnsiaGVsbG8iOiJ3b3JsZCJ9fQ=="></textarea>
+                            <h3 id="decodeHeading">解码</h3>
+                            <textarea class="input mono" id="decodeInput" aria-labelledby="decodeHeading" rows="6" placeholder="粘贴 Base64，例如 eyJlbnYiOnsiaGVsbG8iOiJ3b3JsZCJ9fQ=="></textarea>
                             <div class="actions"><button type="button" class="btn neutral" onclick="decodeFromBase64()">解码为文本</button></div>
                             <div id="decodeResult" style="display: none;">
                                 <div class="linkbox" id="decodeOutput"></div>
@@ -928,6 +933,38 @@ model=example-chat</pre>
                         <div class="actions">
                             <a class="btn solid compact" href="ccswitch://v1/import?resource=provider&amp;app=agy&amp;name=Example%20AI&amp;endpoint=https%3A%2F%2Fapi.example.com%2Fv1&amp;apiKey=sk-test-key123&amp;apiFormat=openai_chat&amp;model=example-chat"><svg class="i sm"><use href="#i-import" /></svg>在 CC Switch 中打开</a>
                             <button type="button" class="btn neutral compact" data-link="ccswitch://v1/import?resource=provider&amp;app=agy&amp;name=Example%20AI&amp;endpoint=https%3A%2F%2Fapi.example.com%2Fv1&amp;apiKey=sk-test-key123&amp;apiFormat=openai_chat&amp;model=example-chat" onclick="copyDeepLink(this.dataset.link, this)"><svg class="i sm"><use href="#i-copy" /></svg><span>复制链接</span></button>
+                        </div>
+                    </article>
+
+                    <article class="ex">
+                        <div class="ex-head"><span class="chip app" style="--dot: var(--agent-gemini)"><i class="d"></i>Antigravity CLI</span><h3>多个模型和思考等级</h3></div>
+                        <p class="ex-desc"><code>gateway</code> 里的模型表会一起导入，每个模型可以写显示名、上下文窗口、输出上限和思考等级。Gemini 4 的 Argon、Carbon、Hydrogen、Neon 不用写，会自动填好；只提供一个 Gemini 4 型号时，写 <code>model</code> 就够了。</p>
+                        <dl class="params">
+                            <dt>必需</dt><dd><code>name</code> <code>config</code></dd>
+                            <dt>可选</dt><dd><code>model</code>（默认模型，优先于 config）<code>apiFormat</code> <code>configFormat=json</code></dd>
+                        </dl>
+                        <figure class="code">
+                            <figcaption>解码后的 config</figcaption>
+                            <pre>{
+  "GEMINI_API_KEY": "sk-test-key123",
+  "GOOGLE_GEMINI_BASE_URL": "https://api.example.com",
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high"]
+      }
+    }
+  }
+}</pre>
+                        </figure>
+                        <p class="ex-note"><svg class="i sm"><use href="#i-alert" /></svg><span>需要 v4.0.50 及以上。更早的版本会忽略模型表，只导入 model。</span></p>
+                        <div class="actions">
+                            <a class="btn solid compact" href="ccswitch://v1/import?resource=provider&amp;app=agy&amp;name=Example%20AI&amp;model=gemini-4-neon&amp;configFormat=json&amp;config=eyJHRU1JTklfQVBJX0tFWSI6InNrLXRlc3Qta2V5MTIzIiwiR09PR0xFX0dFTUlOSV9CQVNFX1VSTCI6Imh0dHBzOi8vYXBpLmV4YW1wbGUuY29tIiwiZ2F0ZXdheSI6eyJtb2RlbHMiOlsiZ2VtaW5pLTQtbmVvbiIsImdlbWluaS00LWNhcmJvbiIsImV4YW1wbGUtY2hhdCJdLCJtb2RlbE9wdGlvbnMiOnsiZXhhbXBsZS1jaGF0Ijp7ImRpc3BsYXlOYW1lIjoiRXhhbXBsZSBDaGF0IiwibWF4VG9rZW5zIjoyMDAwMDAsIm1heE91dHB1dFRva2VucyI6NjU1MzYsImVmZm9ydFZhcmlhbnRzIjpbImxvdyIsImhpZ2giXX19fX0%3D"><svg class="i sm"><use href="#i-import" /></svg>在 CC Switch 中打开</a>
+                            <button type="button" class="btn neutral compact" data-link="ccswitch://v1/import?resource=provider&amp;app=agy&amp;name=Example%20AI&amp;model=gemini-4-neon&amp;configFormat=json&amp;config=eyJHRU1JTklfQVBJX0tFWSI6InNrLXRlc3Qta2V5MTIzIiwiR09PR0xFX0dFTUlOSV9CQVNFX1VSTCI6Imh0dHBzOi8vYXBpLmV4YW1wbGUuY29tIiwiZ2F0ZXdheSI6eyJtb2RlbHMiOlsiZ2VtaW5pLTQtbmVvbiIsImdlbWluaS00LWNhcmJvbiIsImV4YW1wbGUtY2hhdCJdLCJtb2RlbE9wdGlvbnMiOnsiZXhhbXBsZS1jaGF0Ijp7ImRpc3BsYXlOYW1lIjoiRXhhbXBsZSBDaGF0IiwibWF4VG9rZW5zIjoyMDAwMDAsIm1heE91dHB1dFRva2VucyI6NjU1MzYsImVmZm9ydFZhcmlhbnRzIjpbImxvdyIsImhpZ2giXX19fX0%3D" onclick="copyDeepLink(this.dataset.link, this)"><svg class="i sm"><use href="#i-copy" /></svg><span>复制链接</span></button>
                         </div>
                     </article>
 
@@ -1410,7 +1447,25 @@ name = "Example Grok"
 base_url = "https://api.example.com/v1"
 api_key = "sk-your-api-key-here"
 api_backend = "responses"`;
-            } else if (app === 'gemini' || app === 'agy') {
+            } else if (app === 'agy') {
+                // gateway 里的模型表需要 v4.0.50；Gemini 4 的选项会自动填好，不用写
+                template = `{
+  "GEMINI_API_KEY": "sk-your-api-key-here",
+  "GOOGLE_GEMINI_BASE_URL": "https://api.example.com",
+  "gateway": {
+    "models": ["gemini-4-neon", "gemini-4-carbon", "example-chat"],
+    "modelOptions": {
+      "example-chat": {
+        "displayName": "Example Chat",
+        "maxTokens": 200000,
+        "maxOutputTokens": 65536,
+        "effortVariants": ["low", "high"]
+      }
+    }
+  }
+}`;
+                configTextarea.value = template;
+            } else if (app === 'gemini') {
                 template = `{
   "GEMINI_API_KEY": "AIzaSy-your-api-key-here",
   "GOOGLE_GEMINI_BASE_URL": "https://api.example.com"
@@ -1460,10 +1515,10 @@ api_backend = "responses"`;
 
             // 模型字段说明
             const modelHints = {
-                claude: '原版 Claude 模型留空；非原生模型写上，并填下面的三档',
+                claude: '原版 Claude 模型留空；非原生模型写上，并填下面的四档',
                 codex: '不写时用 gpt-5-codex',
                 gemini: '可选',
-                agy: '可选。写进网关的模型列表，作为 agy 的默认模型；不写时 agy 自己向网关取模型列表',
+                agy: '可选。写进网关的模型列表，作为 agy 的默认模型；写 Gemini 4 的型号会自动填好思考等级（v4.0.50 起）。不写时 agy 自己向网关取模型列表',
                 grokbuild: '不写时用 grok-4.5',
                 opencode: '不写就没有可选的模型',
                 openclaw: '不写就没有可选的模型',
@@ -1523,6 +1578,7 @@ api_backend = "responses"`;
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
+                const fableModel = document.getElementById('fableModel').value.trim();
 
                 // URL 模式下，至少需要 endpoint 和 apiKey
                 if (!endpoint || !apiKey) {
@@ -1571,6 +1627,7 @@ api_backend = "responses"`;
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
                     if (opusModel) params.append('opusModel', opusModel);
+                    if (fableModel) params.append('fableModel', fableModel);
                 }
             } else {
                 // 配置文件模式
@@ -1636,6 +1693,7 @@ api_backend = "responses"`;
                 const haikuModel = document.getElementById('haikuModel').value.trim();
                 const sonnetModel = document.getElementById('sonnetModel').value.trim();
                 const opusModel = document.getElementById('opusModel').value.trim();
+                const fableModel = document.getElementById('fableModel').value.trim();
 
                 // Base64 编码配置文件
                 const configB64 = utf8_to_b64(configJson);
@@ -1663,6 +1721,7 @@ api_backend = "responses"`;
                     if (haikuModel) params.append('haikuModel', haikuModel);
                     if (sonnetModel) params.append('sonnetModel', sonnetModel);
                     if (opusModel) params.append('opusModel', opusModel);
+                    if (fableModel) params.append('fableModel', fableModel);
                 }
             }
 
@@ -2112,7 +2171,7 @@ api_backend = "responses"`;
                     }
                 }
 
-                ['haikuModel', 'sonnetModel', 'opusModel'].forEach(key => {
+                ['haikuModel', 'sonnetModel', 'opusModel', 'fableModel'].forEach(key => {
                     if (paramsObj[key]) paramRows += row(key, esc(paramsObj[key]));
                 });
 
