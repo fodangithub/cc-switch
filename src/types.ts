@@ -176,6 +176,9 @@ export interface CodexChatReasoning {
 
 export type PromptCacheRoutingMode = "auto" | "enabled" | "disabled";
 
+/** 本地路由发给上游时用不用流式（#10139、#8884）；缺省 = 跟随客户端。 */
+export type UpstreamStreamMode = "stream" | "nonStream";
+
 export interface LocalProxyRequestOverrides {
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
@@ -243,6 +246,8 @@ export interface ProviderMeta {
   customUserAgent?: string;
   // Local proxy request overrides. Only applied by the local proxy after route transforms.
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
+  // Upstream streaming for the local proxy; the proxy restores the client's own shape.
+  upstreamStreamMode?: UpstreamStreamMode;
   // Whether this provider is currently projected into an additive app's live config.
   liveConfigManaged?: boolean;
   // Source format is needed for package-less OpenCode built-in overrides.
@@ -525,6 +530,10 @@ export interface Settings {
   visibleApps?: VisibleApps;
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
+  // Auth Center section IDs explicitly hidden by the user
+  hiddenAuthSections?: string[];
+  // Custom display order for Auth Center sections
+  authSectionOrder?: string[];
 
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）

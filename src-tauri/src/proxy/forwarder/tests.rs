@@ -10,6 +10,32 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 #[test]
+fn thinking_rectifiers_allow_openrouter_but_signature_gate_unchanged() {
+    use crate::proxy::providers::ProviderType;
+    // OpenRouter 走 Anthropic Messages 透传：budget/disabled 整流放行，
+    // 签名整流维持原门控（不放行 OpenRouter）。
+    assert!(thinking_rectifiers_allowed(Some(ProviderType::OpenRouter)));
+    assert!(!uses_anthropic_rectifiers(Some(ProviderType::OpenRouter)));
+    for ty in [
+        ProviderType::Claude,
+        ProviderType::ClaudeAuth,
+        ProviderType::GitHubCopilot,
+    ] {
+        assert!(thinking_rectifiers_allowed(Some(ty)), "{ty:?}");
+        assert!(uses_anthropic_rectifiers(Some(ty)), "{ty:?}");
+    }
+    for ty in [
+        ProviderType::Gemini,
+        ProviderType::GeminiCli,
+        ProviderType::CodexOAuth,
+        ProviderType::XaiOAuth,
+    ] {
+        assert!(!thinking_rectifiers_allowed(Some(ty)), "{ty:?}");
+    }
+    assert!(!thinking_rectifiers_allowed(None));
+}
+
+#[test]
 fn opencode_upstream_host_matching() {
     // With or without a port, and subdomains, count as OpenCode; other
     // upstreams must not (they would otherwise gain a stray header).
@@ -3757,14 +3783,14 @@ mod codex_stack {
             body
         };
 
-        // GLM 的原生 Responses 网关不认托管 web_search：去掉工具和指向它的 tool_choice。
+        // MiMo 的原生 Responses 网关不认托管 web_search：去掉工具和指向它的 tool_choice。
         for endpoint in ["/responses", "/responses/compact"] {
             let seen = send(
                 &forwarder(true),
                 &upstream,
                 provider(&upstream, "openai_responses"),
                 endpoint,
-                with_choice("glm-5.2"),
+                with_choice("mimo-v2.6-pro"),
             )
             .await;
             assert_eq!(seen.body["tools"], json!([function.clone()]), "{endpoint}");
@@ -3777,13 +3803,13 @@ mod codex_stack {
             &upstream,
             provider(&upstream, "openai_responses"),
             "/responses",
-            body("glm-5.2", json!([{ "type": "web_search" }])),
+            body("mimo-v2.6-pro", json!([{ "type": "web_search" }])),
         )
         .await;
         assert!(seen.body.get("tools").is_none(), "{}", seen.body);
 
         // 对照：支持的上游、路由请求都原样转发。
-        for (stack, model) in [(true, "deepseek-v4-pro"), (false, "glm-5.2")] {
+        for (stack, model) in [(true, "deepseek-v4-pro"), (false, "mimo-v2.6-pro")] {
             let seen = send(
                 &forwarder(stack),
                 &upstream,
@@ -5825,8 +5851,8 @@ mod bookkeeping {
 
     const DISABLED_ERROR: &str = r#"invalid params, model "MiniMax-M3.1-Flash" requires adaptive thinking; thinking.type="disabled" (including reasoning.effort=none) is not allowed (2013)"#;
 
-    async fn assert_thinking_disabled_rejection_retries(app_type: AppType) {
-        let up = upstream(vec![error(400, DISABLED_ERROR), ok()]).await;
+    async fn assert_thinking_disabled_rejection_retries(app_type: AppType, message: &str) {
+        let up = upstream(vec![error(400, message), ok()]).await;
         let fwd = forwarder(1, "p1");
 
         let result = send_as(
@@ -5845,25 +5871,38 @@ mod bookkeeping {
         let requests = up.requests.lock().await;
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0]["thinking"]["type"], "disabled");
-        assert!(requests[1].get("thinking").is_none());
-        assert_eq!(requests[1]["max_tokens"], requests[0]["max_tokens"]);
+        let mut expected = requests[0].clone();
+        expected.as_object_mut().unwrap().remove("thinking");
+        assert_eq!(requests[1], expected);
     }
 
     #[tokio::test]
     async fn thinking_disabled_rejection_retries_without_thinking() {
         // Issue #8887：auto mode 分类器带 thinking disabled，MiniMax-M3.1-Flash 拒绝
-        assert_thinking_disabled_rejection_retries(AppType::Claude).await;
+        assert_thinking_disabled_rejection_retries(AppType::Claude, DISABLED_ERROR).await;
     }
 
     #[tokio::test]
     async fn thinking_disabled_rejection_retries_on_claude_desktop_route() {
         // Issue #9671：Claude Desktop 路由（/claude-desktop）同样整流
-        assert_thinking_disabled_rejection_retries(AppType::ClaudeDesktop).await;
+        assert_thinking_disabled_rejection_retries(AppType::ClaudeDesktop, DISABLED_ERROR).await;
+    }
+
+    const SONNET_ADAPTIVE_ERROR: &str = "claude-sonnet-5-5 requires adaptive thinking or thinking.type=between_tools; omit thinking or use one of those modes";
+
+    #[tokio::test]
+    async fn thinking_disabled_retries_on_adaptive_required_errors_on_claude_desktop() {
+        for message in [
+            "claude-opus-5-5 requires adaptive thinking; omit thinking or use thinking.type=adaptive and output_config.effort",
+            SONNET_ADAPTIVE_ERROR,
+        ] {
+            assert_thinking_disabled_rejection_retries(AppType::ClaudeDesktop, message).await;
+        }
     }
 
     #[tokio::test]
     async fn thinking_disabled_rejection_without_disabled_thinking_is_not_retried() {
-        let up = upstream(vec![error(400, DISABLED_ERROR), ok()]).await;
+        let up = upstream(vec![error(400, SONNET_ADAPTIVE_ERROR), ok()]).await;
         let fwd = forwarder(1, "p1");
 
         let result = send(
